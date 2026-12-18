@@ -1,0 +1,122 @@
+// Pruebas del motor de Inversiones. Correr: npm run test:inversiones   (con --red también prueba los proveedores reales)
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import * as K from '../inversiones/calculo.mjs';
+
+let n = 0, bad = 0;
+const ok = (c, m) => { n++; if (!c) { bad++; console.log('  FALLA', m); } };
+const cerca = (a, b, tol, m) => ok(a != null && Math.abs(a - b) <= tol, `${m}: dio ${a}, esperaba ${b}`);
+
+console.log('Indicadores');
+cerca(K.sma([1, 2, 3, 4, 5], 3).at(-1), 4, 1e-9, 'SMA');
+cerca(K.ema([1, 2, 3, 4, 5], 3).at(-1), 4, 1e-9, 'EMA arranca en la SMA y sigue');
+// RSI de Wilder: caso de referencia clásico (Wilder, 14 períodos) ≈ 70,46 en la vela 15
+const ref = [44.34, 44.09, 44.15, 43.61, 44.33, 44.83, 45.10, 45.42, 45.84, 46.08, 45.89, 46.03, 45.61, 46.28, 46.28];
+cerca(K.rsi(ref, 14).at(-1), 70.46, 0.6, 'RSI de referencia');
+ok(K.rsi([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], 14).at(-1) === 100, 'RSI 100 si sólo sube');
+const h = [10, 11, 12], l = [9, 10, 11], c = [9.5, 10.5, 11.5];
+cerca(K.atr(h, l, c, 2).at(-1), 1.375, 1e-9, 'ATR de Wilder'); // TR 1, 1.5, 1.5 → (1.25 + 1.5) / 2
+ok(K.macd(Array.from({ length: 60 }, (_, i) => 100 + i)).hist.at(-1) !== null, 'MACD con datos');
+cerca(K.correlacion([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30], Array.from({ length: 30 }, (_, i) => 2 * i + 1)), 1, 1e-9, 'correlación perfecta');
+cerca(K.volatilidad(Array.from({ length: 70 }, (_, i) => 100 * 1.001 ** i)), 0, 1e-6, 'volatilidad cero con suba constante');
+
+console.log('Tendencias sintéticas');
+const barras = f => Array.from({ length: 400 }, (_, i) => { const p = f(i); return { t: 1.6e9 + i * 86400, o: p * 0.998, h: p * 1.01, l: p * 0.99, c: p, v: 1000 + (i % 7) * 50 }; });
+const sube = barras(i => 100 * 1.003 ** i + Math.sin(i / 3) * 0.8), baja = barras(i => 300 * 0.997 ** i + Math.sin(i / 3) * 0.8);
+const ts = K.tecnicoEn(K.series(sube), 399), tb = K.tecnicoEn(K.series(baja), 399);
+ok(ts.score > 30 && ts.regimen === 'alcista', `tendencia alcista puntúa alto (${ts.score}, ${ts.regimen})`);
+ok(tb.score < -30 && tb.regimen === 'bajista', `tendencia bajista puntúa bajo (${tb.score}, ${tb.regimen})`);
+ok(ts.evidencia.every(e => e.campo && e.txt), 'cada punto tiene su evidencia');
+const nv = K.niveles(barras(i => 100 + 10 * Math.sin(i / 8)));
+ok(nv.soportes.length > 0 && nv.resistencias.length > 0, 'soportes y resistencias');
+
+console.log('Decisión');
+const cfg = { umbral_compra: 35, histeresis: 10, umbral_reducir: -15, umbral_vender: -35, min_dias_cambio: 3, riesgo_operacion: 0.01, max_por_activo: 0.15, max_cripto_activo: 0.05, comision: 0.005, derechos: 0.0008, spread: 0.003, spread_cripto: 0.002, slippage: 0.002, costo_cambio: 0.01, impuesto_ganancia: 0.15, penalizacion_rotacion: 0.005, umbral_edge: 0.02 };
+const viejo = Date.now() - 10 * 86400000;
+ok(K.decidir({ score: 40, tenencia: false, previa: null, cfg }).accion === 'COMPRAR', 'compra sobre el umbral');
+ok(K.decidir({ score: 30, tenencia: false, previa: { accion: 'COMPRAR', desde: viejo }, cfg }).accion === 'COMPRAR', 'histéresis: 30 no alcanza para salir');
+ok(K.decidir({ score: 20, tenencia: false, previa: { accion: 'COMPRAR', desde: viejo }, cfg }).accion === 'EVITAR', 'sale bajo el umbral de salida');
+ok(K.decidir({ score: 20, tenencia: false, previa: { accion: 'COMPRAR', desde: Date.now() - 86400000 }, cfg }).accion === 'COMPRAR', 'no cambia antes de 3 días');
+ok(K.decidir({ score: 80, tenencia: false, previa: null, cfg, bloqueo: 'Dato desactualizado' }).accion === 'EVITAR', 'dato viejo bloquea la compra');
+ok(K.decidir({ score: 50, tenencia: true, previa: { accion: 'ACUMULAR', desde: Date.now() }, cfg, stopTocado: true }).accion === 'VENDER', 'stop tocado vende aunque sea reciente');
+ok(K.decidir({ score: -20, tenencia: true, previa: null, cfg }).accion === 'REDUCIR', 'reducir');
+ok(K.decidir({ score: -20, tenencia: true, previa: { accion: 'EVITAR', desde: Date.now() }, cfg }).accion === 'REDUCIR', 'al cargar la posición la señal pasa a la de tenencia sin esperar');
+ok(K.decidir({ score: 50, tenencia: true, previa: null, cfg, sobrepeso: true }).accion === 'MANTENER', 'sobreponderada no acumula');
+const cv = K.conviccion({ score: 60, faltan: ['fundamental'], tec: 60, fund: null, regimen: 'alcista' });
+ok(cv.valor < 82 && cv.porque.some(p => p.includes('fundamental')), 'la convicción baja si falta un dato y dice por qué');
+
+console.log('Tamaño, plan y escenarios');
+const tm = K.tamano({ capitalUsd: 10000, cfg, precioUsd: 100, stopUsd: 95, tipo: 'accion_us', volumenDiarioUsd: 1e9 });
+ok(tm.usd === 1500 && tm.recortes.length === 1, `tamaño por riesgo recortado al 15 % (${tm.usd})`);
+const tm2 = K.tamano({ capitalUsd: 10000, cfg, precioUsd: 100, stopUsd: 80, tipo: 'accion_us', volumenDiarioUsd: 1e9 });
+ok(tm2.usd === 500 && tm2.riesgo_usd === 100, `arriesga 1 % del capital (${tm2.usd}, ${tm2.riesgo_usd})`);
+ok(K.tamano({ capitalUsd: 10000, cfg, precioUsd: 100, stopUsd: 80, tipo: 'cripto', volumenDiarioUsd: 1e9, defensivo: true }).usd === 250, 'modo defensivo a la mitad');
+const pl = K.plan(100, 2, { soportes: [{ precio: 97 }], resistencias: [{ precio: 106 }] });
+ok(pl.stop < 100 && pl.stop >= 94 && pl.objetivos[0] > 100, `plan coherente (${JSON.stringify(pl)})`);
+const es = K.escenarios(sube.map(b => b.c), 20, 40);
+ok(es && es.alcista.prob + es.base.prob + es.bajista.prob === 100 && es.alcista.ret >= es.base.ret && es.base.ret >= es.bajista.ret, 'escenarios suman 100 % y están ordenados');
+
+console.log('Rebalanceo y prueba histórica');
+const A = { simbolo: 'A', tipo: 'accion_us', moneda: 'USD', esperado: 0.01, vol_h: 0.1, conviccion: 40, regimen: 'lateral', ganancia_pct: 0.2, falta: [] };
+const B = { simbolo: 'B', tipo: 'accion_us', moneda: 'USD', esperado: 0.12, vol_h: 0.1, conviccion: 70, regimen: 'alcista', roc20: 0.05, riesgo_pct: 0.05, falta: [] };
+const k = K.costos(cfg, A, B);
+cerca(k.impuesto, 0.03, 1e-9, 'impuesto sobre la ganancia realizada');
+const par = K.evaluarPar(A, B, cfg, 0.3);
+ok(Math.abs(par.edge_neto - (0.11 - k.total)) < 1e-9, 'edge neto = diferencia esperada − costos');
+ok(par.veredicto === 'EJECUTAR', 'par con ventaja clara se ejecuta');
+const chico = K.evaluarPar(A, { ...B, esperado: 0.075 }, cfg, 0.3);
+ok(chico.veredicto === 'ESPERAR' && K.criticaReglas(chico, A, B).condiciones_para_aprobar.length > 0, 'ventaja chica espera y dice qué falta');
+const cr = K.criticaReglas(par, A, B);
+ok(cr.defensa_no_cambiar && cr.premortem && cr.condiciones_para_aprobar.length, 'crítica completa');
+const ph = K.pruebaHistorica(sube.concat(barras(i => 100 * 1.003 ** 399 * 0.998 ** i).map((b, i) => ({ ...b, t: b.t + 400 * 86400 + i }))), cfg, 0.01);
+ok(ph.operaciones >= 1 && ph.max_caida <= 0 && Number.isFinite(ph.retorno), `prueba histórica corre (${ph.operaciones} operaciones)`);
+
+console.log('Horarios');
+const { mercadoAbierto, desactualizado } = await import('../inversiones/ruta.mjs');
+ok(mercadoAbierto('accion_ar', Date.parse('2026-12-16T15:00:00Z')), 'BYMA abierto un miércoles a las 12 de Argentina');
+ok(!mercadoAbierto('accion_ar', Date.parse('2026-12-19T15:00:00Z')), 'BYMA cerrado un sábado');
+ok(mercadoAbierto('accion_us', Date.parse('2026-07-15T14:00:00Z')) && !mercadoAbierto('accion_us', Date.parse('2026-12-15T14:00:00Z')), 'NYSE respeta el horario de verano');
+ok(desactualizado('accion_us', Date.parse('2026-12-10T21:00:00Z'), Date.parse('2026-12-16T12:00:00Z')), 'dato de hace 6 días está viejo');
+
+if (process.argv.includes('--red')) {
+  console.log('Proveedores reales y ruta completa');
+  const { sqliteStore } = await import('../stores.mjs');
+  const { createCore } = await import('../core.mjs');
+  const { rutaInversiones } = await import('../inversiones/ruta.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'myb-inv-'));
+  const store = await sqliteStore(dir); await store.ready();
+  const core = createCore(store); await core.init();
+  const ruta = rutaInversiones();
+  const pedir = body => new Promise((res, rej) => ruta({ body, core, res: {}, json: (_r, code, d) => code === 200 ? res(d) : rej(new Error(JSON.stringify(d))), fail: (s, m) => Object.assign(new Error(m), { status: s }) }).catch(rej));
+  const t0 = Date.now();
+  const mesa = await pedir({ que: 'mesa' });
+  console.log(`  escaneo en ${Date.now() - t0} ms; errores: ${mesa.errores.length ? mesa.errores.join(' | ') : 'ninguno'}`);
+  ok(mesa.macro.dolar?.ccl?.venta > 0, 'trae el CCL');
+  const radar = await pedir({ que: 'radar' });
+  const vivos = radar.activos.filter(a => !a.error);
+  ok(vivos.length >= 20, `analiza el universo (${vivos.length}/${radar.activos.length})`);
+  for (const a of vivos.slice(0, 40)) ok(a.score >= -100 && a.score <= 100 && a.as_of && a.fuente, 'cada activo con puntaje, as_of y fuente: ' + a.simbolo);
+  const ced = vivos.filter(a => a.tipo === 'cedear');
+  ced.forEach(a => ok(a.calidad.estado === 'verificada', `CEDEAR ${a.simbolo}: ${a.calidad.detalle}`));
+  const det = await pedir({ que: 'activo', simbolo: 'GGAL.BA' });
+  ok(det.grafico.velas.length > 100 && det.prueba.total && det.mtf['1D'], 'detalle con gráfico, prueba histórica y temporalidades');
+  ok((await pedir({ que: 'macro' })).regimen.argentina, 'macro');
+  await core.run({ table: 'inv_posiciones', op: 'insert', body: [{ simbolo: 'GGAL.BA', cantidad: 100, costo: 4000 }, { simbolo: 'KO.BA', cantidad: 10, costo: 30000 }] });
+  await core.run({ table: 'inv_config', op: 'upsert', body: { id: 'global', data: { capital_usd: 5000, liquidez_usd: 50 } } });
+  await pedir({ que: 'escanear' });
+  const cart = await pedir({ que: 'cartera' });
+  ok(cart.filas.length === 2 && cart.total_usd > 0 && cart.correlaciones.matriz.length === 2, 'cartera valuada con correlaciones');
+  const reb = await pedir({ que: 'rebalanceo' });
+  ok(Array.isArray(reb.propuestas), `rebalanceo (${reb.propuestas.length} propuestas)`);
+  const j = await pedir({ que: 'journal' });
+  ok(j.metricas && Array.isArray(j.entradas), `journal (${j.entradas.length} entradas de papel)`);
+  const s = await pedir({ que: 'salud' });
+  ok(s.proveedores.every(p => p.id), 'salud de proveedores');
+  console.log('  ' + s.proveedores.map(p => `${p.id}: ${p.ok} ok / ${p.err} err, ${p.ms} ms`).join(' · '));
+  console.log('  Ejemplo:', vivos.slice(0, 6).map(a => `${a.simbolo} ${a.accion} ${a.score} (conv ${a.conviccion})`).join(' · '));
+  store.close?.(); try { rmSync(dir, { recursive: true, force: true }); } catch { /* Windows */ }
+}
+
+console.log(`\n${n - bad}/${n} pruebas bien${bad ? `, ${bad} fallaron` : ''}`);
+process.exit(bad ? 1 : 0);

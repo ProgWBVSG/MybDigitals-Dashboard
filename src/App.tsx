@@ -24,6 +24,7 @@ const VIEWS = {
   mensajes: lazy(() => import('./Mensajes')),
   plata: lazy(() => import('./Plata')),
   servicios: lazy(() => import('./Servicios')),
+  inversiones: lazy(() => import('./Inversiones')),
   preventa: lazy(() => import('./PreVenta')),
   red: lazy(() => import('./Red')),
   buscar: lazy(() => import('./LeadFinder')),

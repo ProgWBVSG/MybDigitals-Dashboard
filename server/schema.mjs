@@ -64,11 +64,17 @@ export const DEFAULTS = {
   sistema_pagos: () => ({ sistema_id: null, period: '', amount: 0, currency: 'ARS', paid_at: now(), ...text('method', 'note', 'by'), movement_id: null }),
   sistema_notas: () => ({ sistema_id: null, text: '', pinned: false, by: '' }),
   sistema_registro: () => ({ sistema_id: null, ...text('sistema', 'action', 'detail', 'by'), at: now() }),
+  // Bolsa e Inversiones (los cálculos los hace el servidor: ver server/inversiones)
+  inv_activos: () => ({ ...text('simbolo', 'nombre', 'tv', 'subyacente', 'nota'), tipo: 'accion_ar', moneda: 'ARS', ratio: null, activo: true }),
+  inv_posiciones: () => ({ ...text('simbolo', 'bolsillo', 'nota', 'by'), cantidad: 0, costo: 0, dolar_compra: null, stop: null, fecha: now() }),
+  inv_alertas: () => ({ simbolo: '', tipo: 'precio_sobre', valor: 0, activa: true, disparada_at: null }),
+  inv_avisos: () => ({ ...text('simbolo', 'texto', 'porque', 'hacer'), severidad: 'media', at: now() }),
+  inv_journal: () => ({ ...text('simbolo', 'nombre', 'tipo', 'moneda', 'accion', 'anterior', 'hash', 'motor'), modo: 'papel', ...arr('objetivos', 'tesis'), ...nil('stop', 'prob_suba'), ...zero('precio', 'score', 'conviccion'), horizonte_dias: 63, as_of: now(), datos: {} }),
   portal_tickets: () => ({ ...text('title', 'description'), ...nil('screenshot_path', 'reply', 'task_id'), status: 'open' }),
 };
 
 /** Tablas donde las fechas se guardan como número. En el resto, como texto. */
-export const NUMERIC_DATES = new Set(['app_settings', 'sistemas', 'invitaciones', 'sistema_pagos', 'sistema_notas', 'sistema_registro', 'client_notes', 'reminders', 'history', 'guide_topics', 'competitors', 'notes', 'whiteboards', 'node_events', 'strategy_docs', 'client_portals', 'portal_updates', 'portal_tickets', 'portal_views', 'proposal_views', 'prospects', 'agreements', 'movements', 'funds', 'bills', 'objectives', 'plan_items', 'plan_days', 'plan_weeks', 'touches', 'message_rules', 'voz_memoria', 'voz_registro']);
+export const NUMERIC_DATES = new Set(['app_settings', 'sistemas', 'invitaciones', 'sistema_pagos', 'sistema_notas', 'sistema_registro', 'client_notes', 'reminders', 'history', 'guide_topics', 'competitors', 'notes', 'whiteboards', 'node_events', 'strategy_docs', 'client_portals', 'portal_updates', 'portal_tickets', 'portal_views', 'proposal_views', 'prospects', 'agreements', 'movements', 'funds', 'bills', 'objectives', 'plan_items', 'plan_days', 'plan_weeks', 'touches', 'message_rules', 'voz_memoria', 'voz_registro', 'inv_config', 'inv_activos', 'inv_posiciones', 'inv_alertas', 'inv_avisos', 'inv_journal', 'inv_senales', 'inv_cartera_hist', 'inv_llm']);
 
 /** Al borrar una fila: [tabla hija, columna, qué hacer]. */
 export const ON_DELETE = {

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import {
   Layers, LayoutGrid, CalendarDays, Users, Rocket, Target, Waypoints, LogOut, Bell, SlidersHorizontal, History as HistoryIcon, BookOpen, Sun, CalendarRange, MessageCircle, Wallet,
-  Smartphone, Server, MailOpen, Compass, MapPin, Swords, Lightbulb, GitBranch, DoorOpen, Tag, Search, Menu, X, CornerDownLeft, ChevronDown, Mic,
+  Smartphone, Server, MailOpen, ChartCandlestick, Compass, MapPin, Swords, Lightbulb, GitBranch, DoorOpen, Tag, Search, Menu, X, CornerDownLeft, ChevronDown, Mic,
 } from 'lucide-react';
 import { db, isCloud, PEOPLE, post, setPerson, usePerson, useTable, type Person } from './base';
 import { HEALTH, viewClient, type Agreement, type ClientRow, type Touch } from './negocio';
@@ -13,7 +13,7 @@ import { HEALTH as SYS_HEALTH, viewSys, type Sistema, type SysPago } from './sis
 
 const Voz = lazy(() => import('./Voz'));
 const Guia = lazy(() => import('./Guia'));
-export type Tab = 'hoy' | 'semana' | 'sistemas' | 'invitaciones' | 'mensajes' | 'plata' | 'servicios' | 'preventa' | 'buscar' | 'competencia' | 'onboarding' | 'notas' | 'estrategia' | 'tasks' | 'calendar' | 'clients' | 'portales' | 'history' | 'guide' | 'skills' | 'notifications' | 'settings' | 'content' | 'red';
+export type Tab = 'hoy' | 'semana' | 'sistemas' | 'invitaciones' | 'mensajes' | 'plata' | 'servicios' | 'preventa' | 'buscar' | 'competencia' | 'onboarding' | 'notas' | 'estrategia' | 'tasks' | 'calendar' | 'clients' | 'portales' | 'history' | 'guide' | 'skills' | 'notifications' | 'settings' | 'content' | 'red' | 'inversiones';
 type Item = { key: Tab; label: string; icon: ComponentType<{ size?: number }>; words?: string };
 
 // Arriba lo de todos los días. El resto se abre cuando hace falta.
@@ -26,6 +26,7 @@ export const MAIN: Item[] = [
   { key: 'mensajes', label: 'Mensajes', icon: MessageCircle, words: 'whatsapp automaticos' },
   { key: 'plata', label: 'Plata', icon: Wallet, words: 'ingresos gastos inversion caja sobres pagos metricas balance' },
   { key: 'servicios', label: 'Servicios', icon: Tag, words: 'precios catalogo excel presupuesto' },
+  { key: 'inversiones', label: 'Bolsa e Inversiones', icon: ChartCandlestick, words: 'bolsa acciones cedears bonos cripto bitcoin dolar mep ccl cartera trading tradingview mercado merval' },
 ];
 export const NAV: { title: string; items: Item[] }[] = [
   { title: 'Conseguir clientes', items: [

@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { createApp, TYPES } from './app.mjs';
 import { motores, rutaGuia, rutaVoz } from './cerebro.mjs';
 import { hayOido, rutaOido } from './oido.mjs';
+import { arrancarMotor, rutaInversiones } from './inversiones/ruta.mjs';
 import { connectPg, pgStore, sqliteStore } from './stores.mjs';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -101,6 +102,7 @@ const app = createApp({
     '/api/voz': async c => c.body.estado ? c.json(c.res, 200, { motores: motores(true), oido: hayOido() }) : rutaVoz(true)(c),
     '/api/oido': rutaOido,
     '/api/guia': rutaGuia(),
+    '/api/invest': rutaInversiones(),
     '/api/copiar': async ({ res, json }) => await backup('manual') ? json(res, 200, { lastCopy }) : json(res, 500, { error: 'No se pudo copiar: ' + copyError }),
     '/api/restaurar': async ({ res, body, core, json, fail, checkDump, onChange }) => {
       if (body.file && !copyList().includes(body.file)) throw fail(404, 'No está esa copia');
@@ -118,6 +120,7 @@ const app = createApp({
 });
 await app.init();
 await backup();
+if (process.env.MYB_INVERSIONES !== '0') arrancarMotor(app.core);
 
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const HOSTS = new Set([`localhost:${PORT}`, `127.0.0.1:${PORT}`]);

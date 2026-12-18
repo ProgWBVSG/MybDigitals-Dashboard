@@ -37,6 +37,14 @@ async function send(core, webpush, subs, msg) {
   return n;
 }
 
+/** Manda un aviso a todos los celulares suscriptos (lo usan las alertas de Inversiones). */
+export async function avisarTodos(core, msg) {
+  const subs = (await core.run({ table: SUBS, op: 'select' })).rows;
+  if (!subs.length) return 0;
+  const { webpush } = await lib(core);
+  return send(core, webpush, subs, msg);
+}
+
 // ─── Lo que hay que mirar hoy ───
 const p2 = n => String(n).padStart(2, '0');
 const local = t => new Date(t + TZ);

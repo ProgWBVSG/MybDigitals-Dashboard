@@ -13,7 +13,8 @@
     "start": "node --disable-warning=ExperimentalWarning server/index.mjs",
     "test": "node --disable-warning=ExperimentalWarning server/pruebas/base.mjs",
     "test:voz": "node --disable-warning=ExperimentalWarning --import ./server/pruebas/ts.mjs server/pruebas/voz.ts",
-    "test:reglas": "node --disable-warning=ExperimentalWarning --import ./server/pruebas/ts.mjs server/pruebas/negocio.ts"
+    "test:reglas": "node --disable-warning=ExperimentalWarning --import ./server/pruebas/ts.mjs server/pruebas/negocio.ts",
+    "test:inversiones": "node --disable-warning=ExperimentalWarning server/pruebas/inversiones.mjs"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.0",
@@ -24,6 +25,7 @@
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.13.0",
+    "lightweight-charts": "^5.4.0",
     "lucide-react": "^1.14.0",
     "pg": "^8.23.1",
     "react": "^19.2.6",

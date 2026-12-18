@@ -3,6 +3,7 @@ import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { checkDump, createCore } from './core.mjs';
 import { pushRoute, runDaily, touchesPrivate } from './avisos.mjs';
+import { escanear } from './inversiones/ruta.mjs';
 import { changeState, LOG, prepare, publicInvitation, publicState } from './sistemas.mjs';
 
 const scrypt = promisify(scryptCb);
@@ -72,6 +73,11 @@ export function createApp({ store, files, cloud = false, setupCode = '', maxFile
     if (path.startsWith('/api/servicio/')) return publicState(core, req, res, path.slice(14));
     // El cron diario de avisos (corre como mucho una vez por día, a la mañana)
     if (path === '/api/avisos' && req.method === 'GET') return json(res, 200, await runDaily(core));
+    // Cron de Inversiones (post-cierre). En Vercel, si hay CRON_SECRET, sólo lo puede llamar el cron.
+    if (path === '/api/invest-cron' && req.method === 'GET') {
+      if (process.env.CRON_SECRET && req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) throw fail(401, 'No permitido');
+      const r = await escanear(core, { forzar: true }); return json(res, 200, { ok: true, activos: r.activos.length, ms: r.ms });
+    }
     if (path === '/api/invitacion-estado') return publicInvitation(core, req, res, new URL(req.url, 'http://x').searchParams.get('slug'));
     const isFile = path.startsWith('/api/archivos/');
     // Una página ajena no puede mandar este encabezado: evita que otra web use la base con tu sesión
