@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, RefreshCw, Search, Trash2, Sparkles, Power, ArrowUp } from 'lucide-react';
+import { Plus, RefreshCw, Search, Trash2, Sparkles, Power, ArrowUp, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { deleteOp, insertOp, post, saveAll, updateOp, useTable, type Row } from './base';
 import { toast } from './hooks';
@@ -60,7 +60,10 @@ export function Tarjeta({ a, abrir }: { a: Activo; abrir?: (s: string) => void }
 }
 
 // ─── Mesa de hoy ───
-type Mesa = { at: number; ms: number; macro: { regimen: any; dolar: any; datos: any }; ideas: Activo[]; ventas: Activo[]; cartera: any; eventos: { simbolo: string; nombre: string; fecha: number; que: string }[]; avisos: any[]; salud: any[]; defensivo: boolean; errores: string[]; cfg: { capital_usd: number; horizonte: string; pausa: boolean } };
+type Paso = { tipo: 'vender' | 'reducir' | 'comprar' | 'recortar' | 'esperar'; simbolo: string | null; titulo: string; monto_usd: number | null; opcional?: boolean; motivos: string[]; alternativa: string | null };
+type Plan = { pasos: Paso[]; cerca: { simbolo: string; nombre: string; score: number; porque: string }[]; resumen: string; liquidez_actual_usd: number; liquidez_final_usd: number; libera_usd: number; notas: string[] };
+type Resultado = { invertido_usd: number; valor_posiciones_usd: number; liquidez_usd: number; total_usd: number; resultado_usd: number; resultado_pct: number | null; estado: 'ganancia' | 'perdida' | 'parejo' | 'sin_dato'; hoy_usd: number; hoy_pct: number | null; mejor: { simbolo: string; usd: number } | null; peor: { simbolo: string; usd: number } | null; ganan: number; pierden: number; por_posicion: { simbolo: string; usd: number; pct: number }[] };
+type Mesa = { plan: Plan; at: number; ms: number; macro: { regimen: any; dolar: any; datos: any }; ideas: Activo[]; ventas: Activo[]; cartera: any; eventos: { simbolo: string; nombre: string; fecha: number; que: string }[]; avisos: any[]; salud: any[]; defensivo: boolean; errores: string[]; cfg: { capital_usd: number; horizonte: string; pausa: boolean } };
 function Mesa({ abrir, go }: { abrir: (s: string) => void; go: (s: string) => void }) {
   const m = useMotor<Mesa>('mesa', {}, 5 * 60000);
   const [escaneando, setEsc] = useState(false);
@@ -77,11 +80,16 @@ function Mesa({ abrir, go }: { abrir: (s: string) => void; go: (s: string) => vo
       {d.cfg.pausa && <div className="inv-alerta"><Power size={16} /> El motor está en pausa (interruptor general en Configuración): no emite compras.</div>}
       {d.defensivo && <div className="inv-alerta">Modo defensivo: la cartera pasó la caída máxima tolerada. Se frenan compras nuevas y los tamaños van a la mitad.</div>}
       {!d.cfg.capital_usd && <div className="inv-alerta">Falta cargar el capital: sin eso no hay tamaño sugerido ni rebalanceo. <button className="btn btn-primary btn-sm" onClick={() => go('config')}>Cargar capital</button></div>}
+      {d.cartera.filas.length > 0 && <ResultadoGeneral r={d.cartera.resultado} />}
       <div className="inv-reg">
         {(['global', 'argentina'] as const).map(k => { const r = d.macro.regimen[k]; return <div key={k} className={r.regimen === 'risk-on' ? 'on' : ''}><span>{k === 'global' ? 'Régimen global' : 'Régimen Argentina'}</span><b>{r.regimen === 'sin_dato' ? 'Sin dato' : r.regimen}</b><small>{signo(r.score)} · {r.evidencia.slice(0, 2).map((e: any) => e.txt).join(' · ')}</small></div>; })}
         <div><span>Dólar MEP / CCL</span><b>{ars(d.macro.dolar?.mep?.venta)} / {ars(d.macro.dolar?.ccl?.venta)}</b><small>Brecha {pct(d.macro.datos.brecha, 0, false)} · riesgo país {d.macro.datos.riesgo_pais ?? '—'}</small></div>
         <div><span>Cartera</span><b>{usd(d.cartera.total_usd)}</b><small>{d.cartera.filas.length} posiciones · liquidez {usd(d.cartera.liquidez_usd)}</small></div>
       </div>
+      <h2 className="inv-h2">Qué haría hoy</h2>
+      <PlanHoy plan={d.plan} abrir={abrir} />
+      <h2 className="inv-h2">Preguntale al consultor</h2>
+      <Consultor />
       <h2 className="inv-h2">Mejores ideas de compra</h2>
       {d.ideas.length ? <div className="inv-grid">{d.ideas.map(a => <Tarjeta key={a.simbolo} a={a} abrir={abrir} />)}</div> : <p className="inv-vacio">Hoy ningún activo pasa el umbral de compra. No hacer nada también es una decisión.</p>}
       <h2 className="inv-h2">Vender o reducir</h2>
@@ -95,6 +103,41 @@ function Mesa({ abrir, go }: { abrir: (s: string) => void; go: (s: string) => vo
       {d.errores.length > 0 && <p className="inv-mini">No se pudo analizar: {d.errores.join(' · ')}</p>}
     </>}
   </>;
+}
+
+// ─── Resultado general: en verde o en rojo, y cuánto ───
+function ResultadoGeneral({ r }: { r: Resultado }) {
+  if (!r || r.estado === 'sin_dato') return null;
+  const Icono = r.estado === 'ganancia' ? TrendingUp : r.estado === 'perdida' ? TrendingDown : Minus;
+  const titulo = r.estado === 'ganancia' ? 'En ganancia' : r.estado === 'perdida' ? 'En pérdida' : 'Parejo';
+  const con = (x: number) => (x > 0 ? '+' : x < 0 ? '−' : '') + usd(Math.abs(x));
+  return <section className={'inv-resultado ' + r.estado} aria-label="Resultado general de la cartera">
+    <div className="inv-res-main"><Icono size={26} aria-hidden /><div><span>{titulo} desde que invirtieron</span><b>{con(r.resultado_usd)}{r.resultado_pct != null && <em> {pct(r.resultado_pct)}</em>}</b></div></div>
+    <div className="inv-res-datos">
+      <div><span>Pusieron</span><b>{usd(r.invertido_usd)}</b></div>
+      <div><span>Hoy valen</span><b>{usd(r.valor_posiciones_usd)}</b></div>
+      <div><span>Hoy se movió</span><b>{con(r.hoy_usd)}{r.hoy_pct != null && <small> {pct(r.hoy_pct)}</small>}</b></div>
+      <div><span>Ganan / pierden</span><b>{r.ganan} / {r.pierden}</b></div>
+    </div>
+    {r.mejor && r.peor && r.mejor.simbolo !== r.peor.simbolo && <p className="inv-res-pie">Lo que más suma: {r.mejor.simbolo.replace('.BA', '')} ({con(r.mejor.usd)}). Lo que más resta: {r.peor.simbolo.replace('.BA', '')} ({con(r.peor.usd)}).{r.liquidez_usd > 0 && ` Además hay ${usd(r.liquidez_usd)} en efectivo.`}</p>}
+  </section>;
+}
+
+// ─── Plan de hoy ───
+const ROTULO: Record<Paso['tipo'], string> = { vender: 'Vender', reducir: 'Reducir', comprar: 'Comprar', recortar: 'Opcional', esperar: 'Esperar' };
+function PlanHoy({ plan, abrir }: { plan?: Plan; abrir: (s: string) => void }) {
+  if (!plan) return null;
+  return <section className="inv-plan">
+    <p className="inv-plan-res"><b>{plan.resumen}</b>{plan.libera_usd > 0 && <> · liberan {usd(plan.libera_usd)}</>}{plan.liquidez_final_usd > 0 && <> · quedan {usd(plan.liquidez_final_usd)} en efectivo</>}</p>
+    <ol className="inv-pasos">{plan.pasos.map((p, i) => <li key={i} className={'paso ' + p.tipo}>
+      <span className="paso-tipo">{ROTULO[p.tipo]}</span>
+      <div><b>{p.simbolo ? <button className="inv-link" onClick={() => abrir(p.simbolo!)}>{p.titulo}</button> : p.titulo}{p.monto_usd != null && <> · {usd(p.monto_usd)}</>}{p.opcional && <small> opcional</small>}</b>
+        {p.motivos.map((m, j) => <span key={j}>{m}</span>)}{p.alternativa && <span className="alt">{p.alternativa}</span>}</div>
+    </li>)}</ol>
+    {plan.cerca.length > 0 && <div className="inv-cerca"><span>Lo mejor puntuado que no tienen (todavía no se compra; pasá el cursor para ver por qué):</span>{plan.cerca.map(c => <button key={c.simbolo} className="btn btn-ghost btn-sm" onClick={() => abrir(c.simbolo)} title={c.porque}>{c.simbolo.replace('.BA', '')} · {c.score}</button>)}</div>}
+    {plan.notas.map(n => <p key={n} className="inv-mini">{n}</p>)}
+    <p className="inv-mini">Es una sugerencia calculada con las reglas del panel: nada se opera desde acá. La decisión y la orden las hacen ustedes en su app.</p>
+  </section>;
 }
 
 // ─── Radar ───
@@ -133,6 +176,16 @@ function Radar({ abrir }: { abrir: (s: string) => void }) {
 // ─── Cartera ───
 type Pos = Row & { simbolo: string; cantidad: number; costo: number; dolar_compra: number | null; stop: number | null; bolsillo: string; nota: string; fecha: number };
 type ActRow = Row & { simbolo: string; nombre: string; tipo: string; moneda: string; tv: string; subyacente: string; ratio: number | null; activo: boolean };
+function Evolucion() {
+  const h = useTable<Row & { fecha: string; usd: number; costo?: number }>('inv_cartera_hist');
+  const pts = useMemo(() => [...h.rows].sort((a, b) => (a.fecha < b.fecha ? -1 : 1)).slice(-120), [h.rows]);
+  if (pts.length < 2) return <p className="inv-mini">La evolución de la cartera día a día aparece acá desde el segundo día de datos (hoy hay {pts.length}).</p>;
+  const hay = pts.some(p => p.costo);
+  return <section className="inv-evol"><h2 className="inv-h2">Cómo viene la cartera</h2>
+    <div className="inv-evol-graf"><ResponsiveContainer width="100%" height={180}><LineChart data={pts}><XAxis dataKey="fecha" tick={{ fontSize: 11 }} minTickGap={30} /><YAxis domain={['auto', 'auto']} tick={{ fontSize: 11 }} width={44} /><Tooltip formatter={(v: any) => usd(Number(v))} /><Line type="monotone" dataKey="usd" name="Valen" stroke="#fff" strokeWidth={2} dot={false} />{hay && <Line type="stepAfter" dataKey="costo" name="Pusieron" stroke="#8a8a8a" strokeDasharray="4 3" dot={false} />}</LineChart></ResponsiveContainer></div>
+    {hay && <p className="inv-mini">Línea blanca: lo que vale hoy. Línea punteada: lo que pusieron. Si la blanca está arriba, van ganando.</p>}</section>;
+}
+
 function Cartera({ abrir }: { abrir: (s: string) => void }) {
   const m = useMotor<any>('cartera');
   const pos = useTable<Pos>('inv_posiciones'), acts = useTable<ActRow>('inv_activos');
@@ -148,9 +201,11 @@ function Cartera({ abrir }: { abrir: (s: string) => void }) {
     <Estado error={m.error} cargando={m.cargando} nada={!d} />
     {d && <>
       <div className="cl-top">
-        <div><span>Total</span><b>{usd(d.total_usd)}</b></div><div><span>En pesos</span><b>{ars(d.total_ars)}</b></div>
+        <div><span>Total</span><b>{usd(d.total_usd)}</b></div><div><span>Resultado</span><b>{d.resultado?.resultado_pct != null ? pct(d.resultado.resultado_pct) : '—'}<small>{d.resultado?.estado !== 'sin_dato' ? usd(d.resultado?.resultado_usd) : ''}</small></b></div><div><span>En pesos</span><b>{ars(d.total_ars)}</b></div>
         <div><span>Caída desde el pico</span><b>{pct(d.caida_actual)}</b></div><div><span>Caída máxima tolerada</span><b>{pct(-d.caida_max_tolerada, 0)}</b></div>
       </div>
+      {d.filas.length > 0 && <ResultadoGeneral r={d.resultado} />}
+      <Evolucion />
       {d.filas.length === 0 ? <p className="inv-vacio">{d.iol?.conectado ? 'IOL está conectado y la cuenta no tiene posiciones. También podés cargar otras a mano.' : 'Cargá las posiciones a mano, o conectá IOL (IOL_USUARIO e IOL_CLAVE en el servidor) para que se copien solas.'} Con la cartera cargada el motor dice qué reducir o vender, y arma los rebalanceos.</p> : <>
         <div className="inv-tabla"><table>
           <thead><tr><th>Activo</th><th>Cantidad</th><th>Costo</th><th>Precio</th><th>Valor</th><th>Resultado</th><th>Peso</th><th>Señal</th><th /></tr></thead>

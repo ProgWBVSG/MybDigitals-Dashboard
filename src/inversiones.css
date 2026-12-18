@@ -115,7 +115,7 @@
 
 /* Consultor (chat) */
 .inv-chat { display: flex; flex-direction: column; gap: 10px; }
-.inv-chat-lista { display: flex; flex-direction: column; gap: 10px; min-height: 260px; max-height: calc(100vh - 380px); overflow-y: auto; padding: 4px 2px; }
+.inv-chat-lista { display: flex; flex-direction: column; gap: 10px; min-height: 120px; max-height: calc(100vh - 380px); overflow-y: auto; padding: 4px 2px; }
 .inv-msg { max-width: min(720px, 88%); padding: 11px 14px; border-radius: var(--radius); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
 .inv-msg.yo { align-self: flex-end; background: var(--text-primary); color: var(--on-primary); border-bottom-right-radius: 4px; }
 .inv-msg.ia { align-self: flex-start; background: var(--surface-3); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
@@ -134,3 +134,32 @@
 
 /* Los widgets de TradingView son claros por dentro: sin esto el navegador les pone un fondo blanco opaco sobre el panel oscuro */
 .inv-tv iframe { color-scheme: light; }
+
+/* Resultado general y plan de hoy: sólo blanco, negro y lima (lima = lo que pide acción) */
+.inv-resultado { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 18px; display: flex; flex-direction: column; gap: 14px; margin: 12px 0; }
+.inv-resultado.perdida { border-color: var(--text-primary); }
+.inv-res-main { display: flex; align-items: center; gap: 14px; }
+.inv-res-main > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.inv-res-main span { color: var(--text-secondary); font-size: 13.5px; }
+.inv-res-main b { font-size: clamp(26px, 6vw, 38px); letter-spacing: -0.03em; line-height: 1.1; overflow-wrap: anywhere; }
+.inv-res-main em { font-style: normal; font-size: 0.55em; color: var(--text-secondary); letter-spacing: 0; }
+.inv-res-datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.inv-res-datos > div { display: flex; flex-direction: column; gap: 2px; border-top: 1px solid var(--border); padding-top: 8px; min-width: 0; }
+.inv-res-datos span, .inv-res-pie { color: var(--text-secondary); font-size: 13px; }
+.inv-res-datos b { font-size: 17px; } .inv-res-datos small { font-weight: 400; color: var(--text-secondary); font-size: 13px; }
+.inv-res-pie { margin: 0; line-height: 1.5; }
+.inv-plan { display: flex; flex-direction: column; gap: 12px; }
+.inv-plan-res { margin: 0; font-size: 15px; }
+.inv-pasos { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.inv-pasos .paso { display: grid; grid-template-columns: 84px 1fr; gap: 12px; align-items: start; background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+.inv-pasos .paso.vender, .inv-pasos .paso.reducir, .inv-pasos .paso.comprar { border-left: 3px solid var(--lima); }
+.inv-pasos .paso-tipo { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-secondary); padding-top: 3px; }
+.inv-pasos .vender .paso-tipo, .inv-pasos .reducir .paso-tipo, .inv-pasos .comprar .paso-tipo { color: var(--lima); }
+.inv-pasos .paso > div { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.inv-pasos .paso b { font-size: 15.5px; } .inv-pasos .paso small { font-weight: 400; color: var(--text-secondary); }
+.inv-pasos .paso span { color: var(--text-secondary); font-size: 13.5px; line-height: 1.45; }
+.inv-pasos .paso .alt { color: var(--text-primary); }
+.inv-link { background: none; border: 0; padding: 0; color: inherit; font: inherit; font-weight: 700; cursor: pointer; text-align: left; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-light); }
+.inv-cerca { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; color: var(--text-secondary); font-size: 13.5px; }
+.inv-evol { margin: 4px 0 12px; } .inv-evol-graf { background: var(--bg-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 8px 4px; }
+@media (max-width: 560px) { .inv-pasos .paso { grid-template-columns: 1fr; gap: 4px; } }

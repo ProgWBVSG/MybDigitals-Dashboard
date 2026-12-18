@@ -16,7 +16,7 @@ export const CONFIG_DEFAULT = {
   pesos: K.PESOS_DEFAULT,
   comision: 0.005, derechos: 0.0008, spread: 0.003, spread_cripto: 0.002, slippage: 0.002, costo_cambio: 0.01, impuesto_ganancia: 0,
   penalizacion_rotacion: 0.005, umbral_edge: 0.02, max_rotaciones_semana: 2,
-  ia_max_dia: 20, chat_max_dia: 40, silencio_desde: 23, silencio_hasta: 8, escaneo_min: 15, pausa: false, iol_liquidez: true,
+  ia_max_dia: 20, chat_max_dia: 40, silencio_desde: 23, silencio_hasta: 8, escaneo_min: 15, pausa: false, iol_liquidez: true, recorte_reducir: 0.5,
 };
 const HORIZONTE_DIAS = { swing: 10, medio: 63, largo: 126 };
 
@@ -274,14 +274,14 @@ function valuarCartera(activos, ten, cfg, dol, iolValores = new Map()) {
     const usd = a.precio_usd != null ? t.cantidad * a.precio_usd : null;
     const ars = a.moneda === 'ARS' ? t.cantidad * a.precio : ref ? t.cantidad * a.precio * ref : null;
     const costoUsd = a.moneda === 'ARS' ? (t.dolar_compra ? t.invertido / t.dolar_compra : ref ? t.invertido / ref : null) : t.invertido;
-    filas.push({ simbolo: sim, nombre: a.nombre, tipo: a.tipo, moneda: a.moneda, cantidad: t.cantidad, costo: t.costo, precio: a.precio, usd, ars, ganancia: a.precio / t.costo - 1, ganancia_usd: usd != null && costoUsd != null ? usd - costoUsd : null, accion: a.accion, conviccion: a.conviccion, stop: t.stop, stale: a.stale });
+    filas.push({ simbolo: sim, nombre: a.nombre, tipo: a.tipo, moneda: a.moneda, cantidad: t.cantidad, costo: t.costo, precio: a.precio, usd, ars, ganancia: a.precio / t.costo - 1, ganancia_usd: usd != null && costoUsd != null ? usd - costoUsd : null, accion: a.accion, conviccion: a.conviccion, stop: t.stop, stale: a.stale, d1: a.d1 ?? null });
   }
   const liq = cfg.liquidez_usd || 0;
   const total = filas.reduce((s, f) => s + (f.usd || 0), 0) + liq;
   const base = Math.max(total, cfg.capital_usd || 0);
   filas.forEach(f => { f.peso = base && f.usd != null ? f.usd / base : null; });
   const por = k => { const o = {}; filas.forEach(f => { if (f.usd != null) o[f[k]] = (o[f[k]] || 0) + f.usd / (total || 1); }); if (liq) o.liquidez = liq / total; return o; };
-  return { filas, total_usd: total, total_ars: ref ? total * ref : null, liquidez_usd: liq, dolar_ref: ref, por_tipo: por('tipo'), por_moneda: por('moneda'), concentracion: filas.reduce((s, f) => s + (f.peso || 0) ** 2, 0) };
+  return { resultado: K.resultadoGeneral(filas, liq), filas, total_usd: total, total_ars: ref ? total * ref : null, liquidez_usd: liq, dolar_ref: ref, por_tipo: por('tipo'), por_moneda: por('moneda'), concentracion: filas.reduce((s, f) => s + (f.peso || 0) ** 2, 0) };
 }
 
 async function guardar(core, activos, prevMap, cartera, cfg) {
@@ -305,7 +305,7 @@ async function guardar(core, activos, prevMap, cartera, cfg) {
     }
   }
   const fecha = new Date().toISOString().slice(0, 10);
-  if (cartera.filas.length || cartera.liquidez_usd) ops.push({ table: 'inv_cartera_hist', op: 'upsert', body: { id: fecha, fecha, usd: Math.round(cartera.total_usd) } });
+  if (cartera.filas.length || cartera.liquidez_usd) ops.push({ table: 'inv_cartera_hist', op: 'upsert', body: { id: fecha, fecha, usd: Math.round(cartera.total_usd * 100) / 100, costo: Math.round((cartera.resultado.invertido_usd + cartera.liquidez_usd) * 100) / 100 } });
   if (ops.length) await core.run({ op: 'batch', list: ops });
   await alertas(core, activos, nuevos, cfg);
 }
@@ -490,12 +490,16 @@ async function conIA(core, tipo, entrada) {
 }
 const compacto = a => ({ simbolo: a.simbolo, tipo: a.tipo, precio: a.precio, as_of: new Date(a.as_of).toISOString(), accion: a.accion, conviccion: a.conviccion, score: a.score, tecnico: a.tec, fundamental: a.fund ?? 'sin_dato', macro: a.macro ?? 'sin_dato', riesgo: a.riesgo, regimen: a.regimen, semanal: a.semanal, plan: a.plan, escenarios: a.escenarios, evento: a.evento || null, tenencia: a.tenencia, falta: a.falta, evidencia: a.evidencia, cedear: a.cedear, calidad_dato: a.calidad });
 
+/** Plan de hoy a partir del último análisis (la misma cuenta para la Mesa y para el chat). */
+const planHoy = r => K.planDelDia({ filas: r.cartera.filas, radar: r.activos, cfg: r.cfg, liquidez: r.cartera.liquidez_usd || 0, base: Math.max(r.cartera.total_usd, r.cfg.capital_usd || 0) });
+
 // ─── Consultor (chat) ───
 // Claude conversa sobre la cartera real con los números que ya calculó el motor. No calcula, no inventa, no manda órdenes.
 const REGLAS_CHAT = `Sos el consultor de inversiones de la mesa interna de MYB Digitals: un analista senior, prudente y directo, con mentalidad de gestor de riesgo. Hablás con los dos socios, en español rioplatense (voseo), con tono cálido y profesional.
 
 Fuente de datos
 - Tu única fuente es el bloque <datos>, que calculó el motor con datos de mercado. No inventes precios, ratios, noticias, fechas ni eventos. Si algo no está, decí "sin dato".
+- "resultado_general" dice cuánto llevan ganado o perdido en total, y "plan_de_hoy" lo que sugiere el motor con montos: tomalos como base de tu recomendación (podés matizarlos con riesgos y alternativas, nunca contradecirlos con cifras propias).
 - No hagas cálculos financieros propios (retornos esperados, precios objetivo, probabilidades, montos exactos). Citá las cifras del bloque. Para tamaños usá "tamano" y "plan" del motor, o describí la regla sin inventar cifras nuevas (por ejemplo, "bajar hasta el tope por activo").
 - Hablá de escenarios y probabilidades del motor. Nunca prometas ni garantices un resultado, ni uses "seguro" o "no puede perder".
 
@@ -530,6 +534,8 @@ async function contextoConsultor(core) {
     mejores_candidatos_que_no_tienen: destacados.map(detalle),
     radar_completo: ok.map(fila),
     mercado: { regimen: m.regimen, dolar: m.dolar && Object.fromEntries(['oficial', 'mep', 'ccl'].map(k => [k, m.dolar[k]?.venta ?? null])), riesgo_pais: m.datos?.riesgo_pais ?? null, inflacion_ultima: m.datos?.inflacion_ultima ?? null, vix: m.datos?.vix ?? null },
+    resultado_general: c.resultado,
+    plan_de_hoy: planHoy(r),
     rebalanceo: rebal,
   };
 }
@@ -574,7 +580,7 @@ export const rutaInversiones = () => async ({ res, body, core, json, fail }) => 
     const ventas = ok.filter(a => a.accion === 'VENDER' || a.accion === 'REDUCIR').sort((x, y) => x.score - y.score);
     const eventos = ok.filter(a => a.fundamentales?.proximo_balance && a.fundamentales.proximo_balance > Date.now() - DIA && a.fundamentales.proximo_balance < Date.now() + 14 * DIA).map(a => ({ simbolo: a.simbolo, nombre: a.nombre, fecha: a.fundamentales.proximo_balance, que: 'Balance trimestral' })).sort((x, y) => x.fecha - y.fecha);
     const avisos = (await leer(core, 'inv_avisos')).sort((x, y) => y.at - x.at).slice(0, 5);
-    return json(res, 200, { at: r.at, ms: r.ms, macro: { regimen: r.macro.regimen, dolar: r.macro.dolar, datos: r.macro.datos }, ideas: ideas.slice(0, 3), ventas: ventas.slice(0, 3), cartera: r.cartera, eventos, avisos, salud: D.saludProveedores(), defensivo: r.defensivo, errores: r.activos.filter(a => a.error).map(a => `${a.simbolo}: ${a.error}`), cfg: { capital_usd: r.cfg.capital_usd, horizonte: r.cfg.horizonte, pausa: r.cfg.pausa } });
+    return json(res, 200, { at: r.at, ms: r.ms, macro: { regimen: r.macro.regimen, dolar: r.macro.dolar, datos: r.macro.datos }, ideas: ideas.slice(0, 3), ventas: ventas.slice(0, 3), cartera: r.cartera, plan: planHoy(r), eventos, avisos, salud: D.saludProveedores(), defensivo: r.defensivo, errores: r.activos.filter(a => a.error).map(a => `${a.simbolo}: ${a.error}`), cfg: { capital_usd: r.cfg.capital_usd, horizonte: r.cfg.horizonte, pausa: r.cfg.pausa } });
   }
   if (q === 'radar') { const r = await escanear(core); return json(res, 200, { at: r.at, activos: r.activos.map(({ evidencia: _e, fundamentales: _f, niveles: _n, ...a }) => a) }); }
   if (q === 'activo') return json(res, 200, await detalle(core, String(body.simbolo || '')));

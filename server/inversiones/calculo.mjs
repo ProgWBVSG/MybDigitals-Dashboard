@@ -393,3 +393,67 @@ export function criticaReglas(par, a, b) {
   const defensa = obj.shift() || `No hacer nada es gratis: cada rotación cuesta ${pc(par.costos.total)} seguro contra una ventaja que es sólo probable.`;
   return { motor: 'reglas', defensa_no_cambiar: defensa, objeciones: obj, sesgos, faltan: [...new Set([...(a.falta || []), ...(b.falta || [])])], premortem, alternativas: ['Financiar sólo una parte', 'Escalonar la entrada en 2 o 3 compras', 'Esperar el cierre de la vela diaria', 'Usar liquidez o caución en lugar de vender'], condiciones_para_aprobar: condiciones, veredicto: par.veredicto };
 }
+
+// ─── Resultado general de la cartera y plan de hoy (todo calculado en código) ───
+const r2 = x => Math.round(x * 100) / 100;
+const fmtPct = (x, d = 1) => (x * 100).toFixed(d).replace('.', ',') + ' %';
+const fmtUsd = x => 'US$ ' + new Intl.NumberFormat('es-AR', { maximumFractionDigits: Math.abs(x) < 10 ? 2 : 0 }).format(x);
+
+/** Cuánto llevan ganado o perdido en total, y cuánto se movió hoy. Sólo cuenta posiciones con costo conocido. */
+export function resultadoGeneral(filas, liquidez = 0) {
+  const c = filas.filter(f => f.usd != null && f.ganancia_usd != null);
+  const valor = c.reduce((s, f) => s + f.usd, 0), costo = c.reduce((s, f) => s + (f.usd - f.ganancia_usd), 0);
+  const res = valor - costo, hoyUsd = c.reduce((s, f) => s + (f.d1 != null && Number.isFinite(f.d1) ? f.usd - f.usd / (1 + f.d1) : 0), 0);
+  const pct = costo > 0 ? res / costo : null;
+  const orden = [...c].sort((a, b) => b.ganancia_usd - a.ganancia_usd);
+  return {
+    invertido_usd: r2(costo), valor_posiciones_usd: r2(valor), liquidez_usd: r2(liquidez), total_usd: r2(valor + liquidez),
+    resultado_usd: r2(res), resultado_pct: pct, estado: pct == null ? 'sin_dato' : Math.abs(pct) < 0.0005 ? 'parejo' : res > 0 ? 'ganancia' : 'perdida',
+    hoy_usd: r2(hoyUsd), hoy_pct: valor - hoyUsd > 0 ? hoyUsd / (valor - hoyUsd) : null,
+    mejor: orden[0] ? { simbolo: orden[0].simbolo, usd: r2(orden[0].ganancia_usd) } : null, peor: orden.at(-1) ? { simbolo: orden.at(-1).simbolo, usd: r2(orden.at(-1).ganancia_usd) } : null,
+    ganan: c.filter(f => f.ganancia_usd > 0).length, pierden: c.filter(f => f.ganancia_usd < 0).length,
+    por_posicion: orden.map(f => ({ simbolo: f.simbolo, usd: r2(f.ganancia_usd), pct: f.ganancia })),
+  };
+}
+
+/**
+ * Qué haría la mesa hoy, en orden: vender, reducir, comprar, acomodar al tope (opcional) y esperar.
+ * Cada paso trae monto y motivos. Es una sugerencia: nada se ejecuta desde acá.
+ */
+export function planDelDia({ filas, radar, cfg, liquidez = 0, base = 0 }) {
+  const tope = f => f.tipo === 'cripto' ? cfg.max_cripto_activo : cfg.max_por_activo;
+  const recorte = cfg.recorte_reducir ?? 0.5, pasos = [];
+  for (const f of filas.filter(x => x.usd != null && !x.error && x.tipo !== 'otro')) {
+    const exceso = base > 0 ? Math.max(0, f.usd - tope(f) * base) : 0;
+    const nombre = f.simbolo.replace('.BA', ''), peso = f.peso != null ? `Pesa ${fmtPct(f.peso)} de la cartera y el tope es ${fmtPct(tope(f), 0)}.` : '';
+    const senal = `Señal ${f.accion === 'VENDER' ? 'Vender' : 'Reducir'}${f.conviccion != null ? ` (convicción ${f.conviccion})` : ''}.`;
+    if (f.accion === 'VENDER') {
+      pasos.push({ tipo: 'vender', simbolo: f.simbolo, titulo: `Vender ${nombre}`, monto_usd: r2(f.usd), motivos: [senal, exceso > 0 ? peso : null].filter(Boolean), alternativa: exceso > 0.5 && exceso < f.usd ? `Más suave: recortar hasta el tope (${fmtUsd(exceso)}).` : null });
+    } else if (f.accion === 'REDUCIR') {
+      const m = Math.min(f.usd, Math.max(f.usd * recorte, exceso));
+      pasos.push({ tipo: 'reducir', simbolo: f.simbolo, titulo: `Reducir ${nombre}`, monto_usd: r2(m), motivos: [senal, exceso > 0 ? peso : null].filter(Boolean), alternativa: null });
+    } else if (exceso > 0.5) {
+      pasos.push({ tipo: 'recortar', simbolo: f.simbolo, titulo: `Acomodar ${nombre} al tope`, monto_usd: r2(exceso), opcional: true, motivos: [peso, `La señal es ${f.accion === 'ACUMULAR' ? 'Acumular' : 'Mantener'}: es una regla de reparto, no una alerta.`], alternativa: null });
+    }
+  }
+  const libera = pasos.filter(p => ['vender', 'reducir'].includes(p.tipo)).reduce((s, p) => s + p.monto_usd, 0);
+  let libre = liquidez + libera;
+  const ideas = (radar || []).filter(a => !a.error && ['COMPRAR', 'ACUMULAR'].includes(a.accion)).sort((x, y) => y.conviccion - x.conviccion);
+  for (const a of ideas) {
+    const m = Math.max(0, Math.min(a.tamano?.usd ?? 0, libre));
+    pasos.push({ tipo: 'comprar', simbolo: a.simbolo, titulo: `${a.accion === 'ACUMULAR' ? 'Sumar a' : 'Comprar'} ${a.simbolo.replace('.BA', '')}`, monto_usd: r2(m), motivos: [`Señal ${a.accion === 'ACUMULAR' ? 'Acumular' : 'Comprar'} (convicción ${a.conviccion}).`, a.tesis?.[1]].filter(Boolean), alternativa: m < (a.tamano?.usd ?? 0) ? `El motor sugiere ${fmtUsd(a.tamano?.usd ?? 0)}: falta liquidez, se financia vendiendo algo.` : null });
+    libre -= m;
+  }
+  const tenidos = new Set(filas.map(f => f.simbolo));
+  const cerca = (radar || []).filter(a => !a.error && !ideas.includes(a) && !tenidos.has(a.simbolo) && !(a.cedear && tenidos.has(a.cedear.subyacente)))
+    .sort((x, y) => y.score - x.score).slice(0, 3)
+    .map(a => ({ simbolo: a.simbolo, nombre: a.nombre, score: a.score, conviccion: a.conviccion, accion: a.accion, porque: a.razones?.[0] || `Puntaje ${a.score}: para comprar hace falta ${cfg.umbral_compra}.` }));
+  if (!ideas.length) pasos.push({ tipo: 'esperar', simbolo: null, titulo: 'Compras: por ahora ninguna', monto_usd: null, motivos: ['Ningún activo pasa el umbral de compra con datos al día.', libre > 0 ? `Quedan ${fmtUsd(libre)} para esperar una mejor oportunidad.` : 'No hay liquidez para comprar.'], alternativa: null });
+  const orden = { vender: 0, reducir: 1, comprar: 2, esperar: 3, recortar: 4 };
+  pasos.sort((a, b) => orden[a.tipo] - orden[b.tipo] || (b.monto_usd ?? 0) - (a.monto_usd ?? 0));
+  const n = t => pasos.filter(p => p.tipo === t).length;
+  const resumen = pasos.some(p => ['vender', 'reducir', 'comprar'].includes(p.tipo))
+    ? [n('vender') && `${n('vender')} venta${n('vender') > 1 ? 's' : ''}`, n('reducir') && `${n('reducir')} reducción${n('reducir') > 1 ? 'es' : ''}`, n('comprar') && `${n('comprar')} compra${n('comprar') > 1 ? 's' : ''}`].filter(Boolean).join(', ')
+    : 'Nada urgente: mantener y esperar.';
+  return { pasos, cerca, resumen, liquidez_actual_usd: r2(liquidez), liquidez_final_usd: r2(Math.max(0, libre)), libera_usd: r2(libera), notas: pasos.some(p => p.monto_usd != null && p.monto_usd < 50) ? ['Son montos chicos: revisá la comisión mínima de tu app, puede comerse parte de la operación.'] : [] };
+}

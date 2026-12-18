@@ -87,6 +87,34 @@ console.log('Historia corta');
   ok(K.decidir({ score: -60, tenencia: true, cfg, ruedas: 20, stopTocado: true }).accion === 'VENDER', 'el stop propio vale igual');
   ok(K.decidir({ score: -60, tenencia: true, cfg, ruedas: 400 }).accion === 'VENDER', 'con historia suficiente decide como siempre');
 }
+console.log('Resultado general y plan de hoy');
+{
+  const f = (simbolo, usd, ganancia_usd, accion, extra = {}) => ({ simbolo, tipo: 'accion_us', usd, ganancia_usd, ganancia: ganancia_usd / (usd - ganancia_usd), accion, conviccion: 40, peso: usd / 362.41, d1: 0.01, ...extra });
+  const filas = [f('GLD', 93.78, 0.44, 'VENDER'), f('ANT', 78.53, 23.59, 'MANTENER'), f('SPY', 75.99, -5.08, 'MANTENER'), f('KO', 74.52, 3.67, 'MANTENER'), f('NVDA', 20.77, -14.31, 'REDUCIR'), f('YPF', 18.82, -9.53, 'MANTENER')];
+  const g = K.resultadoGeneral(filas, 0);
+  cerca(g.resultado_usd, -1.22, 0.02, 'resultado total (-1,22)');
+  cerca(g.invertido_usd, 363.63, 0.02, 'invertido');
+  ok(g.estado === 'perdida' && g.ganan === 3 && g.pierden === 3, 'estado: en pérdida, 3 ganan y 3 pierden');
+  ok(g.mejor.simbolo === 'ANT' && g.peor.simbolo === 'NVDA', 'mejor y peor posición');
+  ok(K.resultadoGeneral([f('X', 110, 10, 'MANTENER')]).estado === 'ganancia' && K.resultadoGeneral([]).estado === 'sin_dato', 'estados ganancia y sin dato');
+  cerca(K.resultadoGeneral([f('X', 100, 5, 'MANTENER', { d1: 0.05 })]).hoy_usd, 100 - 100 / 1.05, 0.01, 'cuánto se movió hoy');
+  const cfg = { max_por_activo: 0.15, max_cripto_activo: 0.05, umbral_compra: 35, recorte_reducir: 0.5 };
+  const radar = [{ simbolo: 'AAA', nombre: 'Aaa', accion: 'EVITAR', score: 20, conviccion: 5, razones: [] }, { simbolo: 'BBB', nombre: 'Bbb', accion: 'EVITAR', score: 30, conviccion: 9, razones: [] }];
+  const p = K.planDelDia({ filas, radar, cfg, liquidez: 0, base: 362.41 });
+  const paso = (t, s) => p.pasos.find(x => x.tipo === t && x.simbolo === s);
+  cerca(paso('vender', 'GLD').monto_usd, 93.78, 0.01, 'vender toda la posición con señal Vender');
+  ok(/tope/.test(paso('vender', 'GLD').alternativa), 'la venta ofrece la alternativa de recortar al tope');
+  cerca(paso('reducir', 'NVDA').monto_usd, 10.39, 0.02, 'reducir la mitad');
+  cerca(paso('recortar', 'ANT').monto_usd, 78.53 - 0.15 * 362.41, 0.02, 'acomodar al tope: sólo el exceso');
+  ok(paso('recortar', 'ANT').opcional && !paso('recortar', 'YPF'), 'acomodar al tope es opcional y sólo si pasa el tope');
+  ok(p.pasos[0].tipo === 'vender' && p.pasos.at(-1).tipo === 'recortar', 'orden: primero vender, al final lo opcional');
+  ok(p.pasos.some(x => x.tipo === 'esperar') && p.cerca[0].simbolo === 'BBB', 'sin compras: espera y muestra lo más cercano');
+  cerca(p.libera_usd, 93.78 + 10.385, 0.02, 'liquidez que liberan las ventas obligatorias');
+  const compra = K.planDelDia({ filas: [f('KO', 40, 1, 'MANTENER', { peso: 0.1 })], radar: [{ simbolo: 'ZZZ', accion: 'COMPRAR', conviccion: 70, score: 60, tamano: { usd: 80 }, tesis: ['', 'Tendencia alcista'] }], cfg, liquidez: 30, base: 400 });
+  cerca(compra.pasos.find(x => x.tipo === 'comprar').monto_usd, 30, 1e-9, 'compra limitada por la liquidez');
+  ok(/falta liquidez/.test(compra.pasos.find(x => x.tipo === 'comprar').alternativa), 'avisa que falta liquidez');
+}
+
 console.log('IOL (respuestas simuladas, sin cuenta real)');
 {
   const D = await import('../inversiones/datos.mjs');
