@@ -137,21 +137,24 @@ function Cartera({ abrir }: { abrir: (s: string) => void }) {
   const pos = useTable<Pos>('inv_posiciones'), acts = useTable<ActRow>('inv_activos');
   const [edit, setEdit] = useState<Partial<Pos> | null>(null);
   const refrescar = async () => { await post('invest', { que: 'escanear' }); m.recargar(); };
+  const [sync, setSync] = useState('');
+  const traerIol = async () => { setSync('Trayendo de IOL…'); try { const r: any = await post('invest', { que: 'iol_sincronizar' }); setSync(`${r.posiciones} posiciones de IOL${r.fuera?.length ? ` (${r.fuera.length} fuera del universo: se valúan con el precio de IOL)` : ''}.`); m.recargar(); } catch (e: any) { setSync(e.message); } };
   const borrar = async (p: Pos) => { if (!confirm(`¿Sacar ${p.simbolo} de la cartera?`)) return; await saveAll([deleteOp('inv_posiciones', p.id)]); refrescar(); };
   const d = m.data;
   return <>
-    <div className="inv-bar"><span>{d ? `Valuado ${d.dolar_ref ? 'al dólar ' + num(d.dolar_ref) : ''}` : ''}</span><button className="btn btn-primary btn-sm" onClick={() => setEdit({ cantidad: 0, costo: 0 })}><Plus size={15} /> Cargar posición</button></div>
+    <div className="inv-bar"><span>{d ? `Valuado ${d.dolar_ref ? 'al dólar ' + num(d.dolar_ref) : ''}` : ''}{d?.iol?.conectado && ` · IOL ${d.iol.error ? 'con error: ' + d.iol.error : d.iol.at ? 'sincronizado ' + hora(d.iol.at) : 'conectado'}`}{sync && ` · ${sync}`}</span>
+      <span className="row">{d?.iol?.conectado && <button className="btn btn-ghost btn-sm" onClick={traerIol}>Traer de IOL</button>}<button className="btn btn-primary btn-sm" onClick={() => setEdit({ cantidad: 0, costo: 0 })}><Plus size={15} /> Cargar posición</button></span></div>
     <Estado error={m.error} cargando={m.cargando} nada={!d} />
     {d && <>
       <div className="cl-top">
         <div><span>Total</span><b>{usd(d.total_usd)}</b></div><div><span>En pesos</span><b>{ars(d.total_ars)}</b></div>
         <div><span>Caída desde el pico</span><b>{pct(d.caida_actual)}</b></div><div><span>Caída máxima tolerada</span><b>{pct(-d.caida_max_tolerada, 0)}</b></div>
       </div>
-      {d.filas.length === 0 ? <p className="inv-vacio">Cargá las posiciones a mano (las conexiones con brokers quedan para una fase aparte). Con la cartera cargada el motor dice qué reducir o vender, y arma los rebalanceos.</p> : <>
+      {d.filas.length === 0 ? <p className="inv-vacio">{d.iol?.conectado ? 'IOL está conectado y la cuenta no tiene posiciones. También podés cargar otras a mano.' : 'Cargá las posiciones a mano, o conectá IOL (IOL_USUARIO e IOL_CLAVE en el servidor) para que se copien solas.'} Con la cartera cargada el motor dice qué reducir o vender, y arma los rebalanceos.</p> : <>
         <div className="inv-tabla"><table>
           <thead><tr><th>Activo</th><th>Cantidad</th><th>Costo</th><th>Precio</th><th>Valor</th><th>Resultado</th><th>Peso</th><th>Señal</th><th /></tr></thead>
           <tbody>{d.filas.map((f: any) => <tr key={f.simbolo}>
-            <td onClick={() => abrir(f.simbolo)}><b>{f.simbolo.replace('.BA', '')}</b><small>{f.error || TIPOS[f.tipo]}</small></td>
+            <td onClick={() => abrir(f.simbolo)}><b>{f.simbolo.replace('.BA', '')}</b><small>{f.error || f.nota || TIPOS[f.tipo]}</small></td>
             <td>{cant(f.cantidad)}</td><td>{num(f.costo)}</td><td>{num(f.precio)}</td><td>{usd(f.usd)}<small>{f.moneda === 'ARS' ? ars(f.ars) : ''}</small></td>
             <td>{pct(f.ganancia)}<small>{f.ganancia_usd != null ? usd(f.ganancia_usd) : ''}</small></td><td>{pct(f.peso, 1, false)}{f.peso > d.cfg.max_por_activo && <small>sobre el tope</small>}</td>
             <td>{f.accion && <Chip accion={f.accion as Accion} />}</td>

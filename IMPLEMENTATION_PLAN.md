@@ -30,7 +30,7 @@ No se frenó a preguntar: todo quedó como **parámetro editable** en Configurac
 
 | Pregunta | Asunción |
 |---|---|
-| Brokers | Carga manual de la cartera (cantidad, costo, dólar de compra, stop). Conectar IOL en solo lectura queda para después (sección 11). |
+| Brokers | IOL conectado en solo lectura (17/12): la cartera, los saldos y el precio en vivo se copian solos si están `IOL_USUARIO` e `IOL_CLAVE` en el servidor. Lo cargado a mano en otros bolsillos no se toca. |
 | Capital | 0 hasta que lo carguen: sin capital no hay tamaño sugerido ni rebalanceo, y la Mesa lo pide. Se mide en US$ y se muestra también en pesos (MEP por defecto). |
 | Universo | 12 acciones líderes argentinas, 8 CEDEARs (AAPL, MSFT, NVDA, GOOGL, AMZN, MELI, KO, SPY), QQQ, BTC y ETH. Se agregan o pausan desde Configuración. **Sin bonos ni ONs en v1** (no hay fuente gratuita confiable de flujos ni de precios). |
 | Horizonte | Medio (1 a 6 meses). Swing y largo cambian los pesos y el horizonte de los escenarios. |
@@ -51,6 +51,7 @@ No se frenó a preguntar: todo quedó como **parámetro editable** en Configurac
 | Riesgo país, inflación, historial del CCL | [ArgentinaDatos](https://api.argentinadatos.com) | Bien | 0 | BCRA + INDEC |
 | Reservas, BADLAR, base monetaria, REM | [BCRA v4.0](https://www.bcra.gob.ar/apis-banco-central/) | Bien, sin clave | 0 | — |
 | Segunda fuente de cripto | [CoinGecko](https://www.coingecko.com/en/api) | Bien; difiere 0,19 % de Yahoo | 0 | API del exchange vía CCXT |
+| Precio en vivo de BYMA, cartera y saldos | [API de IOL](https://developers.iolinversiones.com) (`api.iolinversiones.com`), con la cuenta comitente | Probada con un IOL simulado (la cuenta real no se probó: faltan las claves) | 0 | — |
 | Stooq | Descartado: pide verificación de navegador (anti-bot) | — | — | — |
 | Merval | `^MERV` en Yahoo vino con dato de octubre: **no se usa** como benchmark | — | — | Merval desde IOL o BYMA |
 
@@ -98,7 +99,7 @@ Reloj: local cada 15 min · Vercel cron post-cierre · y al abrir la pantalla
 3. **Macro por clase:** global (VIX, S&P 500 vs. EMA 200, tasa a 10 años, DXY) y Argentina (riesgo país y su tendencia, brecha, inflación, reservas).
 4. **Riesgo:** volatilidad anualizada, caída desde el máximo de 1 año, objetivo de analistas (dato de terceros, peso bajo).
 5. **Pesos** (editables): swing 55/10/15/0/20, medio 35/30/15/0/20, largo 15/50/15/0/20 (técnico/fundamental/macro/sentimiento/riesgo). **Sentimiento en 0** hasta tener un proveedor de noticias con puntaje; las noticias se muestran (titular, medio y link) pero no puntúan.
-6. **Acción con histéresis:** comprar desde +35; para salir hace falta bajar de +25; reducir bajo −15; vender bajo −35; mínimo 3 días entre cambios (salvo stop tocado o compra/venta de la posición). Bloquean compras: dato viejo, dato dudoso, interruptor general, modo defensivo y **retorno esperado de los escenarios no positivo**.
+6. **Acción con histéresis:** comprar desde +35; para salir hace falta bajar de +25; reducir bajo −15; vender bajo −35; mínimo 3 días entre cambios (salvo stop tocado o compra/venta de la posición). Sin 120 ruedas de historia no hay señal de compra ni de venta (sólo vale el stop propio). Bloquean compras: dato viejo, dato dudoso, interruptor general, modo defensivo y **retorno esperado de los escenarios no positivo**.
 7. **Convicción (0 a 100)** con "por qué no es más alta": baja por datos que faltan, técnico y fundamental en contra, mercado lateral, dato viejo y balance cercano.
 8. **Plan:** stop por estructura (soporte) o 2 ATR, entre 1 y 3 ATR; objetivos a 1,5R, 3R y la resistencia más cercana.
 9. **Tamaño:** capital × riesgo por operación ÷ distancia al stop, recortado por tope por activo, liquidez (2 % del volumen diario), modo defensivo y balance cercano (a la mitad).
@@ -127,7 +128,7 @@ Diez vistas con chips arriba. Cada tarjeta de decisión trae acción, convicció
 |---|---|---|
 | F1 Fundaciones | Hecha | — |
 | F2 Análisis | Hecha (técnico 1W/1D/4H/1H, fundamental, macro AR + global, Lightweight Charts) | Bonos, ONs y LECAPs (TIR, duration) cuando haya fuente: IOL o BYMA |
-| F3 Decisión | Hecha (señales, tamaño, cartera, alertas, journal de papel) | Conexión de cartera de solo lectura con IOL |
+| F3 Decisión | Hecha (señales, tamaño, cartera, alertas, journal de papel, IOL en solo lectura) | Probar IOL con la cuenta real |
 | F4 Inteligencia | Hecha la crítica y el rebalanceo | Webhook de TradingView (`POST /api/webhooks/tradingview` con secreto, esquema, idempotencia y límite) si contratan plan pago; revisión semanal con un modelo más potente; puntaje de sentimiento |
 | F5 Validación | Parcial: prueba histórica en dos tramos, aciertos, Brier, calibración por convicción, contra benchmark | Atribución por componente; pruebas de regresión de prompts; deslizamiento por liquidez real |
 | F6 Ejecución | Fuera de alcance | Fase aparte, con confirmación manual por orden, límites y kill switch |
@@ -136,6 +137,12 @@ Diez vistas con chips arriba. Cada tarjeta de decisión trae acción, convicció
 
 - `npm run test:inversiones`: indicadores contra casos de referencia (RSI de Wilder ≈ 70,46), tendencias sintéticas, histéresis, bloqueos, tamaño, escenarios, costos e impuestos, rebalanceo y horarios con horario de verano. `-- --red`: escaneo completo con datos reales, CEDEARs verificados, detalle, cartera, rebalanceo, journal y salud.
 - **Gate a plata real** (se muestra en el Journal): 12 semanas de papel con el sistema congelado, caída dentro del límite, resultado ≥ benchmark ajustado por riesgo o menos caída demostrable, Brier aceptable (0,25 = tirar una moneda) y cero incidentes de datos sin detectar. Después, capital chico y revisión semanal los primeros 3 meses.
+
+### IOL (solo lectura)
+
+- `server/inversiones/datos.mjs`: login con usuario y clave (token de 15 min, se renueva solo), sólo `GET` a `/broker/market-data/` y `/broker/accounts/`. Órdenes, cauciones, fondos y transferencias se rechazan en el código antes de salir. Si IOL rechaza la clave, se frena 30 min para no bloquear la cuenta.
+- En cada análisis: copia la cartera (bolsillo "IOL"; conserva el stop que hayan puesto), toma la liquidez de los saldos disponibles (se puede apagar con `iol_liquidez`) y usa el precio en vivo de BYMA, cruzado con Yahoo (tolerancia 1,5 %). Bonos y FCI se valúan con el dato de IOL, sin análisis.
+- Claves: en Vercel como variables de entorno; en la compu en `C:/Users/benja/MYB Dashboard Datos/secretos.env` (fuera del repo y de OneDrive). La API de IOL no ofrece claves de solo lectura: quien tenga esas variables puede operar la cuenta por fuera del panel.
 
 ## 13. Riesgos y mitigaciones
 
@@ -161,7 +168,7 @@ Diez vistas con chips arriba. Cada tarjeta de decisión trae acción, convicció
 ## 15. Decisiones que necesito de los socios
 
 1. Cargar capital, liquidez y cartera real en Configuración y Cartera.
-2. ¿Conectamos IOL en solo lectura (precios en vivo de BYMA, bonos y cartera automática)?
+2. Cargar `IOL_USUARIO` e `IOL_CLAVE` (y probar la primera sincronización).
 3. ¿Contratan TradingView pago para usar webhooks y sus scripts de Pine?
 4. Validar con el contador el parámetro de impuestos y con el abogado el uso interno.
 5. Publicarlo en Vercel (y cargar `CRON_SECRET`).

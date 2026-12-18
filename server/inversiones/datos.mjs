@@ -11,11 +11,12 @@ export const PROVEEDORES = {
   dolarapi: { nombre: 'DolarApi', da: 'Oficial, blue, MEP, CCL, mayorista, cripto', latencia: 'Cada pocos minutos', nota: 'Comunitaria: se cruza con el CCL implícito de los CEDEARs.' },
   argdatos: { nombre: 'ArgentinaDatos', da: 'Riesgo país, inflación, historial del CCL', latencia: 'Diario', nota: 'Comunitaria.' },
   bcra: { nombre: 'BCRA', da: 'Reservas, BADLAR, base monetaria, inflación esperada', latencia: 'Diario (1 o 2 días hábiles)', nota: 'Oficial, sin clave.' },
+  iol: { nombre: 'InvertirOnline (IOL)', da: 'Precio en vivo de BYMA (acciones y CEDEARs), cartera y saldos de la cuenta', latencia: 'En vivo', nota: 'Oficial, con la cuenta comitente. Sólo lectura: el panel no tiene ninguna ruta para mandar órdenes.' },
   coingecko: { nombre: 'CoinGecko', da: 'Precio de BTC y ETH para cruzar con Yahoo', latencia: 'En vivo', nota: 'Plan demo gratis: 30 pedidos por minuto.' },
 };
 
 const salud = Object.fromEntries(Object.keys(PROVEEDORES).map(k => [k, { ok: 0, err: 0, seguidos: 0, ms: 0, ultimo_ok: null, ultimo_error: '', cortado_hasta: 0 }]));
-export const saludProveedores = () => Object.entries(PROVEEDORES).map(([id, p]) => ({ id, ...p, ...salud[id], cortado: salud[id].cortado_hasta > Date.now() }));
+export const saludProveedores = () => Object.entries(PROVEEDORES).map(([id, p]) => ({ id, ...p, ...salud[id], cortado: salud[id].cortado_hasta > Date.now() || (id === 'iol' && iolFrenado > Date.now()), ...(id === 'iol' ? { conectado: iolConectado(), ...(iolConectado() ? {} : { nota: 'Sin conectar: faltan IOL_USUARIO e IOL_CLAVE en el servidor.' }), ...(iolFrenado > Date.now() ? { ultimo_error: iolMotivo } : {}) } : {}) }));
 
 const cache = new Map();
 async function enCache(key, ttl, fn) {
@@ -178,3 +179,82 @@ export async function enParalelo(lista, n, fn) {
   await Promise.all(Array.from({ length: Math.min(n, lista.length) }, async () => { while (i < lista.length) { const k = i++; try { out[k] = await fn(lista[k], k); } catch (e) { out[k] = { error: e.message }; } } }));
   return out;
 }
+
+// ─── InvertirOnline (IOL): SÓLO LECTURA ───
+// Credenciales sólo en el servidor (IOL_USUARIO, IOL_CLAVE). Únicas rutas permitidas: token, market-data y accounts (GET).
+// Órdenes, cauciones, fondos y transferencias están bloqueados acá aunque alguien los pida.
+const IOL = process.env.IOL_API_URL || 'https://api.iolinversiones.com';
+export const iolConectado = () => !!(process.env.IOL_USUARIO && process.env.IOL_CLAVE);
+const IOL_PERMITIDO = /^\/broker\/(market-data|accounts)\//, IOL_PROHIBIDO = /\.\.|%2e|orders|repos|mutual-funds|watchlists|subscriptions|redemptions|transfer|withdraw/i;
+let iolTok = null, iolLogin = null, iolFrenado = 0, iolMotivo = '';
+const nro = x => x == null || x === '' || !Number.isFinite(Number(x)) ? null : Number(x);
+
+async function iolToken(renovar) {
+  if (!iolConectado()) throw new Error('IOL no está conectado');
+  if (iolFrenado > Date.now()) throw new Error(iolMotivo);
+  if (!renovar && iolTok && iolTok.vence > Date.now() + 30000) return iolTok.access;
+  if (iolLogin) return iolLogin;
+  iolLogin = (async () => {
+    const token = body => pedir('iol', IOL + '/auth/token', { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(body) });
+    let r = iolTok?.refresh && iolTok.refresco > Date.now() ? await token({ grant_type: 'refresh_token', refresh_token: iolTok.refresh }).catch(() => null) : null;
+    if (!r?.data?.access_token) {
+      try { r = await token({ grant_type: 'password', username: process.env.IOL_USUARIO, password: process.env.IOL_CLAVE }); }
+      catch (e) {
+        // Usuario o clave mal: se frena 30 min para no bloquear la cuenta con intentos repetidos.
+        if (/HTTP 40[013]/.test(e.message)) { iolFrenado = Date.now() + 30 * 60000; iolMotivo = 'IOL rechazó el usuario o la clave: se reintenta en 30 min'; throw new Error(iolMotivo); }
+        throw e;
+      }
+    }
+    const d = r?.data;
+    if (!d?.access_token) throw new Error('IOL no devolvió el token' + (r?.error?.message ? ': ' + r.error.message : ''));
+    iolTok = { access: d.access_token, refresh: d.refresh_token || iolTok?.refresh, vence: Date.now() + (nro(d.expires_in) || 900) * 1000, refresco: Date.now() + 29 * 86400000 };
+    return iolTok.access;
+  })().finally(() => { iolLogin = null; });
+  return iolLogin;
+}
+
+/** GET de sólo lectura a IOL. Cualquier otra ruta se rechaza antes de salir. */
+export async function iolLeer(ruta) {
+  const camino = ruta.split('?')[0];
+  if (!IOL_PERMITIDO.test(camino) || IOL_PROHIBIDO.test(camino)) throw new Error('Ruta de IOL no permitida: el panel sólo lee');
+  const ir = async renovar => pedir('iol', IOL + ruta, { method: 'GET', headers: { authorization: 'Bearer ' + await iolToken(renovar), accept: 'application/json' } });
+  let r;
+  try { r = await ir(false); } catch (e) { if (!/HTTP 401/.test(e.message)) throw e; r = await ir(true); }
+  if (r?.error) throw new Error('IOL: ' + (r.error.message || 'error'));
+  return r?.data ?? null;
+}
+
+/** Cotización en vivo (BYMA, plazo T1 por defecto). */
+export const iolCotizacion = (simbolo, mercado = 'BCBA') => enCache(`iolq:${mercado}:${simbolo}`, 60000, async () => {
+  const d = await iolLeer(`/broker/market-data/${encodeURIComponent(simbolo)}/quote?market=${mercado}&term=T1`);
+  const p = d?.prices || {}, precio = nro(p.current);
+  if (!(precio > 0)) throw new Error('IOL no tiene precio para ' + simbolo);
+  const hora = Date.parse(d.last_updated);
+  return { precio, cierre_anterior: nro(p.previous_close), hora: Number.isFinite(hora) ? hora : Date.now(), variacion: nro(d.change?.percent), fuente: 'iol' };
+});
+
+const monedaIol = (m, pais) => /usd|dolar|d[oó]lar/i.test(String(m || '')) ? 'USD' : pais === 'US' ? 'USD' : 'ARS';
+/** Cartera y saldos de la cuenta (AR y, si existe, EE. UU.). Valor por posición = peso informado × total (sirve para bonos, que cotizan cada 100). */
+export const iolOlvidar = () => cache.delete('iol:cartera');
+export const iolCartera = () => enCache('iol:cartera', 5 * 60000, async () => {
+  const [ar, us, bal] = await Promise.all([
+    iolLeer('/broker/accounts/AR/positions?valuation_currency=ARS'),
+    iolLeer('/broker/accounts/US/positions').catch(() => null),
+    iolLeer('/broker/accounts/AR/balances').catch(() => null),
+  ]);
+  const pos = (d, pais) => {
+    const total = nro(d?.total_market_value), lista = d?.positions || [];
+    const pesos = lista.reduce((s, p) => s + (nro(p.portfolio_weight_percent) || 0), 0);
+    return lista.map(p => {
+      const cantidad = nro(p.quantity) || 0, precio = nro(p.market_value?.current_price), w = nro(p.portfolio_weight_percent);
+      return {
+        pais, simbolo: String(p.instrument?.symbol || '').toUpperCase(), nombre: p.instrument?.name || '', tipo: String(p.instrument?.type || p.instrument?.asset_class || '').toLowerCase(),
+        moneda: monedaIol(p.instrument?.currency, pais), cantidad, costo: nro(p.cost_basis?.average_entry_price), precio,
+        valor: total != null && w != null && Math.abs(pesos - 100) < 2 ? total * w / 100 : precio != null ? cantidad * precio : null,
+        valor_moneda: pais === 'US' ? 'USD' : 'ARS',
+      };
+    }).filter(p => p.simbolo && p.cantidad > 0);
+  };
+  const saldo = x => x ? { disponible: nro(x.available?.t0) ?? nro(x.available?.t1) ?? 0, total: nro(x.totals?.t0) ?? nro(x.totals?.t1) ?? 0 } : null;
+  return { posiciones: [...pos(ar, 'AR'), ...pos(us, 'US')], saldos: { ars: saldo(bal?.ars), usd: saldo(bal?.usd) }, at: Date.now() };
+});

@@ -16,6 +16,9 @@ import { connectPg, pgStore, sqliteStore } from './stores.mjs';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = Number(process.env.MYB_PORT || 4400);
 const DATA = process.env.MYB_DATA || join(homedir(), 'MYB Dashboard Datos');     // base viva: fuera de OneDrive para que no la trabe
+// Claves de esta compu (IOL, Claude): en la carpeta de datos, fuera del repo y de OneDrive. Formato NOMBRE=valor por línea.
+const SECRETOS = join(DATA, 'secretos.env');
+if (existsSync(SECRETOS)) for (const l of readFileSync(SECRETOS, 'utf8').split(/\r?\n/)) { const m = l.match(/^\s*([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$/); if (m && !process.env[m[1]]) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2'); }
 const COPIES = process.env.MYB_COPIES || resolve(ROOT, '..', 'dashboard-copias'); // copias: dentro de OneDrive, quedan también en la nube
 const DIST = join(ROOT, 'dist');
 const FILES = join(DATA, 'archivos');

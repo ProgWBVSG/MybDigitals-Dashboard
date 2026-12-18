@@ -23,7 +23,7 @@ export const ACCION: Record<Accion, { txt: string; hot: boolean }> = {
   COMPRAR: { txt: 'Comprar', hot: true }, ACUMULAR: { txt: 'Acumular', hot: true }, MANTENER: { txt: 'Mantener', hot: false },
   REDUCIR: { txt: 'Reducir', hot: true }, VENDER: { txt: 'Vender', hot: true }, EVITAR: { txt: 'No entrar', hot: false },
 };
-export const TIPOS: Record<string, string> = { accion_ar: 'Acción argentina', cedear: 'CEDEAR', accion_us: 'Acción EE. UU.', etf: 'ETF', cripto: 'Cripto' };
+export const TIPOS: Record<string, string> = { accion_ar: 'Acción argentina', cedear: 'CEDEAR', accion_us: 'Acción EE. UU.', etf: 'ETF', cripto: 'Cripto', otro: 'Otros (bonos, FCI)', liquidez: 'Liquidez', ARS: 'Pesos', USD: 'Dólares' };
 export const DISCLAIMER = 'Herramienta de apoyo a la decisión de uso interno. No es asesoramiento financiero. Rendimientos pasados no garantizan resultados futuros. Se puede perder capital.';
 
 const nf = (d: number) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: d, minimumFractionDigits: d });

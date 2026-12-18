@@ -79,6 +79,53 @@ ok(!mercadoAbierto('accion_ar', Date.parse('2026-12-19T15:00:00Z')), 'BYMA cerra
 ok(mercadoAbierto('accion_us', Date.parse('2026-07-15T14:00:00Z')) && !mercadoAbierto('accion_us', Date.parse('2026-12-15T14:00:00Z')), 'NYSE respeta el horario de verano');
 ok(desactualizado('accion_us', Date.parse('2026-12-10T21:00:00Z'), Date.parse('2026-12-16T12:00:00Z')), 'dato de hace 6 días está viejo');
 
+console.log('Historia corta');
+{
+  const cfg = { umbral_compra: 35, histeresis: 10, umbral_reducir: -15, umbral_vender: -35, min_dias_cambio: 3 };
+  ok(K.decidir({ score: -60, tenencia: true, cfg, ruedas: 20 }).accion === 'MANTENER', 'con 20 ruedas no manda a vender');
+  ok(K.decidir({ score: 80, tenencia: false, cfg, ruedas: 20 }).accion === 'EVITAR', 'con 20 ruedas no manda a comprar');
+  ok(K.decidir({ score: -60, tenencia: true, cfg, ruedas: 20, stopTocado: true }).accion === 'VENDER', 'el stop propio vale igual');
+  ok(K.decidir({ score: -60, tenencia: true, cfg, ruedas: 400 }).accion === 'VENDER', 'con historia suficiente decide como siempre');
+}
+console.log('IOL (respuestas simuladas, sin cuenta real)');
+{
+  const D = await import('../inversiones/datos.mjs');
+  const fetchReal = globalThis.fetch, pedidos = [];
+  let clave = 'buena', vence401 = false;
+  const env = (data, status = 200) => new Response(JSON.stringify({ meta: {}, data, error: status === 200 ? null : { message: 'x' } }), { status, headers: { 'content-type': 'application/json' } });
+  globalThis.fetch = async (url, o = {}) => {
+    const u = new URL(url); pedidos.push(`${o.method || 'GET'} ${u.pathname}`);
+    if (u.pathname === '/auth/token') { const b = JSON.parse(o.body); return b.grant_type === 'password' && b.password !== clave ? env(null, 401) : env({ access_token: 'T' + pedidos.length, refresh_token: 'R', expires_in: 900, token_type: 'bearer' }); }
+    if (o.headers?.authorization?.startsWith('Bearer ') !== true) return env(null, 401);
+    if (vence401) { vence401 = false; return env(null, 401); }
+    if (u.pathname.endsWith('/quote')) return env({ symbol: 'GGAL', last_updated: '2026-12-17T16:00:00Z', prices: { current: 6400, previous_close: 6300 }, change: { percent: 1.59 } });
+    if (u.pathname === '/broker/accounts/AR/positions') return env({ total_market_value: 2000000, positions: [
+      { quantity: 100, instrument: { symbol: 'GGAL', type: 'ACCIONES', currency: 'peso_Argentino' }, cost_basis: { average_entry_price: 5000 }, market_value: { current_price: 6400 }, portfolio_weight_percent: 32 },
+      { quantity: 1000, instrument: { symbol: 'AL30', name: 'Bono AL30', type: 'TitulosPublicos', currency: 'peso_Argentino' }, cost_basis: { average_entry_price: 80000 }, market_value: { current_price: 136000 }, portfolio_weight_percent: 68 }] });
+    if (u.pathname === '/broker/accounts/US/positions') return env({ positions: [] });
+    if (u.pathname === '/broker/accounts/AR/balances') return env({ ars: { available: { t0: 350000 }, totals: { t0: 400000 } }, usd: { available: { t0: 50 }, totals: { t0: 50 } } });
+    return env(null, 404);
+  };
+  process.env.IOL_USUARIO = 'prueba'; process.env.IOL_CLAVE = 'buena';
+  try {
+    const q = await D.iolCotizacion('GGAL');
+    ok(q.precio === 6400 && q.cierre_anterior === 6300 && q.hora === Date.parse('2026-12-17T16:00:00Z'), 'IOL: lee la cotización (campos de la doc oficial)');
+    await D.iolCotizacion('YPFD');
+    ok(pedidos.filter(p => p === 'POST /auth/token').length === 1, 'IOL: un solo login para varios pedidos');
+    vence401 = true; await D.iolCotizacion('PAMP');
+    ok(pedidos.filter(p => p === 'POST /auth/token').length === 2, 'IOL: con 401 renueva el token y reintenta');
+    let err = ''; try { await D.iolLeer('/broker/orders'); } catch (e) { err = e.message; }
+    ok(/no permitida/.test(err) && !pedidos.some(p => p.includes('orders')), 'IOL: rechaza rutas de órdenes sin llamar a IOL');
+    err = ''; try { await D.iolLeer('/broker/accounts/../orders'); } catch (e) { err = e.message; }
+    ok(/no permitida/.test(err), 'IOL: rechaza rutas disfrazadas');
+    const c = await D.iolCartera();
+    const al = c.posiciones.find(p => p.simbolo === 'AL30');
+    ok(c.posiciones.length === 2 && al.valor === 1360000 && al.moneda === 'ARS', 'IOL: valor del bono con el peso informado (cotiza cada 100)');
+    ok(c.saldos.ars.disponible === 350000 && c.saldos.usd.disponible === 50, 'IOL: saldos disponibles');
+    ok(pedidos.every(p => p.startsWith('GET ') || p === 'POST /auth/token'), 'IOL: sólo GET, salvo el login');
+  } finally { globalThis.fetch = fetchReal; delete process.env.IOL_USUARIO; delete process.env.IOL_CLAVE; }
+}
+
 if (process.argv.includes('--red')) {
   console.log('Proveedores reales y ruta completa');
   const { sqliteStore } = await import('../stores.mjs');

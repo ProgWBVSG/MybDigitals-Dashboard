@@ -16,7 +16,7 @@ export const CONFIG_DEFAULT = {
   pesos: K.PESOS_DEFAULT,
   comision: 0.005, derechos: 0.0008, spread: 0.003, spread_cripto: 0.002, slippage: 0.002, costo_cambio: 0.01, impuesto_ganancia: 0,
   penalizacion_rotacion: 0.005, umbral_edge: 0.02, max_rotaciones_semana: 2,
-  ia_max_dia: 20, silencio_desde: 23, silencio_hasta: 8, escaneo_min: 15, pausa: false,
+  ia_max_dia: 20, silencio_desde: 23, silencio_hasta: 8, escaneo_min: 15, pausa: false, iol_liquidez: true,
 };
 const HORIZONTE_DIAS = { swing: 10, medio: 63, largo: 126 };
 
@@ -98,7 +98,7 @@ async function macro() {
 
 // ─── Análisis de un activo ───
 function analizar(a, v, f, sub, ctx) {
-  const { cfg, mac, dol, cg, tenencia, previa, defensivo, ccl } = ctx;
+  const { cfg, mac, dol, cg, tenencia, previa, defensivo, ccl, iol } = ctx;
   const b = v.barras, ahora = Date.now();
   const abierto = mercadoAbierto(a.tipo), hoy = new Date(b.at(-1).t * 1000).toDateString() === new Date().toDateString();
   const cerradas = abierto && hoy && a.tipo !== 'cripto' ? b.slice(0, -1) : b; // señales sólo con velas cerradas
@@ -110,21 +110,29 @@ function analizar(a, v, f, sub, ctx) {
   const macS = mac?.regimen?.por_tipo?.[a.tipo] ?? null;
   const pesos = cfg.pesos[cfg.horizonte] || K.PESOS_DEFAULT.medio;
   const comb = K.combinar({ t: tec.score, f: fund.score, m: macS, s: null, r: rsk.score }, pesos);
-  const precio = v.precio, stale = desactualizado(a.tipo, v.hora);
+  // IOL (si está conectado) da el precio en vivo de BYMA; las señales siguen usando velas cerradas.
+  const vivo = iol?.precio > 0 && iol.hora >= v.hora ? iol : null;
+  const precio = vivo ? vivo.precio : v.precio, hora = vivo ? vivo.hora : v.hora, stale = desactualizado(a.tipo, hora);
 
   // Calidad del dato: segunda fuente donde la hay
   const calidad = { estado: 'una_fuente', detalle: 'Una sola fuente de precio' };
+  if (iol?.precio > 0) {
+    // Mismo dato en las dos fuentes: el último o el cierre anterior tienen que coincidir (Yahoo va 15-20 min atrás)
+    const yPrev = hoy && b.length > 1 ? b.at(-2).c : b.at(-1).c;
+    const d = Math.min(Math.abs(iol.precio / v.precio - 1), iol.cierre_anterior ? Math.abs(iol.cierre_anterior / yPrev - 1) : 1);
+    Object.assign(calidad, d > 0.015 ? { estado: 'dudosa', detalle: `Yahoo e IOL difieren ${(d * 100).toFixed(1).replace('.', ',')} %` } : { estado: 'verificada', detalle: `Coincide con IOL (${(d * 100).toFixed(2).replace('.', ',')} %)` });
+  }
   const ref = dol?.[cfg.dolar_ref]?.venta || dol?.mep?.venta || null;
   if (a.tipo === 'cripto' && cg?.[a.simbolo]) {
     const d = precio / cg[a.simbolo] - 1;
-    Object.assign(calidad, Math.abs(d) > 0.015 ? { estado: 'dudosa', detalle: `Yahoo y CoinGecko difieren ${(d * 100).toFixed(1)} %` } : { estado: 'verificada', detalle: `Coincide con CoinGecko (${(d * 100).toFixed(2)} %)` });
+    Object.assign(calidad, Math.abs(d) > 0.015 ? { estado: 'dudosa', detalle: `Yahoo y CoinGecko difieren ${(d * 100).toFixed(1).replace('.', ',')} %` } : { estado: 'verificada', detalle: `Coincide con CoinGecko (${(d * 100).toFixed(2).replace('.', ',')} %)` });
   }
   let cedear = null;
   if (a.tipo === 'cedear' && sub && !sub.error && a.ratio > 0) {
     const implicito = precio * a.ratio / sub.precio, ccl = dol?.ccl?.venta;
     const prima = ccl ? implicito / ccl - 1 : null;
     cedear = { subyacente: a.subyacente, precio_usd: sub.precio, ratio: a.ratio, ccl_implicito: implicito, ccl_mercado: ccl ?? null, prima };
-    if (prima != null) Object.assign(calidad, Math.abs(prima) > 0.08 ? { estado: 'dudosa', detalle: `CCL implícito ${implicito.toFixed(0)} vs. CCL ${ccl}: revisar el ratio (${a.ratio}) o el dato` } : { estado: 'verificada', detalle: `CCL implícito ${implicito.toFixed(0)} (${prima >= 0 ? '+' : ''}${(prima * 100).toFixed(1)} % vs. CCL)` });
+    if (prima != null && calidad.estado !== 'dudosa') Object.assign(calidad, Math.abs(prima) > 0.08 ? { estado: 'dudosa', detalle: `CCL implícito ${implicito.toFixed(0)} vs. CCL ${ccl}: revisar el ratio (${a.ratio}) o el dato` } : { estado: 'verificada', detalle: `CCL implícito ${implicito.toFixed(0)} (${prima >= 0 ? '+' : ''}${(prima * 100).toFixed(1).replace('.', ',')} % vs. CCL)` });
   }
 
   const evDias = f?.proximo_balance ? (f.proximo_balance - ahora) / DIA : null;
@@ -145,7 +153,7 @@ function analizar(a, v, f, sub, ctx) {
   const esc0 = K.escenarios(serieEsc, h, comb.score);
   const esc = esc0 && enUsd ? { ...esc0, metodo: esc0.metodo + ' Medido en dólares CCL para no confundir inflación con ganancia.' } : esc0;
   const bloqueo = cfg.pausa ? 'Motor en pausa (interruptor general)' : stale ? 'Dato desactualizado: no se emiten compras' : calidad.estado === 'dudosa' ? 'Dato dudoso: ' + calidad.detalle : defensivo ? 'Modo defensivo: la cartera pasó la caída máxima' : esc && esc.esperado <= 0 ? `El retorno esperado de los escenarios a ${h} días no es positivo (${(esc.esperado * 100).toFixed(1)} %)` : '';
-  const dec = K.decidir({ score: comb.score, tenencia: !!tenencia, previa, cfg, bloqueo, stopTocado, sobrepeso });
+  const dec = K.decidir({ score: comb.score, tenencia: !!tenencia, previa, cfg, bloqueo, stopTocado, sobrepeso, ruedas: cerradas.length });
   const conv = K.conviccion({ score: comb.score, faltan: [...comb.falta, ...(a.tipo === 'accion_ar' && fund.score != null ? ['ajuste por inflación verificado'] : [])], tec: tec.score, fund: fund.score, regimen: tec.regimen, stale, evento });
   const atrv = s.atr[i], nv = K.niveles(cerradas);
   const pl = atrv ? K.plan(precio, atrv, nv) : null;
@@ -162,10 +170,10 @@ function analizar(a, v, f, sub, ctx) {
     : [`Que el puntaje suba a ${cfg.umbral_compra} o más`, s.e50[i] && `Cierre sobre la EMA 50 (${fmt(s.e50[i])})`].filter(Boolean);
   return {
     simbolo: a.simbolo, nombre: a.nombre, tipo: a.tipo, moneda: a.moneda, tv: a.tv || '', precio, precio_usd: pv ? precio * pv : null,
-    d1: cambio(v, 1), m1: cambio(v, 21), hora: v.hora, fuente: v.fuente, latencia: a.tipo === 'cripto' ? 'casi en vivo' : 'delay 15-20 min', abierto, stale, calidad, cedear,
+    d1: vivo?.variacion != null ? vivo.variacion / 100 : cambio(v, 1), m1: cambio(v, 21), hora, fuente: vivo ? 'iol' : v.fuente, latencia: vivo ? 'en vivo (IOL)' : a.tipo === 'cripto' ? 'casi en vivo' : 'delay 15-20 min', abierto, stale, calidad, cedear,
     score: comb.score, tec: tec.score, fund: fund.score, calidad_fund: fund.calidad ?? null, valuacion: fund.valuacion ?? null, macro: macS, riesgo: rsk.score, sentimiento: null,
     regimen: tec.regimen, semanal: tec.semanal, rsi: tec.rsi, adx: tec.adx, vol: rsk.vol, caida_max: rsk.caida_max, roc20: s.roc20[i],
-    accion: dec.accion, razones: dec.razones, conviccion: conv.valor, no_es_mas_alta: conv.porque, falta: [...comb.falta, ...fund.falta],
+    accion: dec.accion, razones: dec.razones, conviccion: cerradas.length < K.RUEDAS_MINIMAS ? 0 : conv.valor, no_es_mas_alta: conv.porque, falta: [...comb.falta, ...fund.falta],
     tesis, cambiar_opinion: cambiar, plan: pl, tamano: tam, escenarios: esc, evento, tenencia: tenencia ? { cantidad: tenencia.cantidad, costo: tenencia.costo, ganancia_pct: tenencia.costo ? precio / tenencia.costo - 1 : 0 } : null,
     evidencia: { tecnico: tec.evidencia, fundamental: fund.evidencia, riesgo: rsk.evidencia }, niveles: nv, fundamentales: f && !f.error ? f : null,
     as_of: cerradas.at(-1).t * 1000, horizonte: cfg.horizonte, motor: K.MOTOR_VERSION,
@@ -179,6 +187,7 @@ export async function escanear(core, { forzar = false } = {}) {
   if (CORRIENDO) return CORRIENDO;
   CORRIENDO = (async () => {
     const t0 = Date.now();
+    await sincronizarIol(core).catch(() => null);
     const [cfg, acts, pos, prev] = await Promise.all([config(core), universo(core), leer(core, 'inv_posiciones'), leer(core, 'inv_senales')]);
     const [mac, cg, ccl] = await Promise.all([macro(), D.cripto().catch(() => null), D.historialCcl().catch(() => [])]);
     const dol = mac.dolar;
@@ -188,20 +197,52 @@ export async function escanear(core, { forzar = false } = {}) {
     const defensivoPrevio = hist.length && pico > 0 && hist.sort((x, y) => x.fecha < y.fecha ? -1 : 1).at(-1).usd / pico - 1 < -cfg.max_caida;
     const prevMap = new Map(prev.map(p => [p.id, p]));
     const out = await D.enParalelo(acts, 5, async a => {
-      const [v, f, sub] = await Promise.all([
+      const [v, f, sub, iol] = await Promise.all([
         D.velas(a.simbolo),
         ['accion_ar', 'cedear', 'accion_us'].includes(a.tipo) ? D.fundamentales(a.subyacente || a.simbolo).catch(e => ({ error: e.message })) : null,
         a.tipo === 'cedear' && a.subyacente ? D.velas(a.subyacente).catch(e => ({ error: e.message })) : null,
+        D.iolConectado() && a.moneda === 'ARS' && /\.BA$/.test(a.simbolo) ? D.iolCotizacion(a.simbolo.slice(0, -3)).catch(() => null) : null,
       ]);
-      return analizar(a, v, f, sub, { cfg, mac, dol, cg, tenencia: tenencias.get(a.simbolo), previa: prevMap.get(a.simbolo), defensivo: defensivoPrevio, ccl });
+      return analizar(a, v, f, sub, { cfg, mac, dol, cg, tenencia: tenencias.get(a.simbolo), previa: prevMap.get(a.simbolo), defensivo: defensivoPrevio, ccl, iol });
     });
     const activos = out.map((x, k) => x?.error ? { simbolo: acts[k].simbolo, nombre: acts[k].nombre, tipo: acts[k].tipo, error: x.error } : x);
-    const cartera = valuarCartera(activos, tenencias, cfg, dol);
+    const cartera = valuarCartera(activos, tenencias, cfg, dol, IOL_ESTADO.valores);
     await guardar(core, activos, prevMap, cartera, cfg);
     ULTIMO = { at: Date.now(), ms: Date.now() - t0, cfg, macro: mac, activos, cartera, defensivo: !!defensivoPrevio };
     return ULTIMO;
   })().finally(() => { CORRIENDO = null; });
   return CORRIENDO;
+}
+
+// ─── IOL: la cartera y la liquidez se copian solas (bolsillo "IOL"); lo cargado a mano en otros bolsillos no se toca ───
+const IOL_ESTADO = { at: null, error: '', posiciones: 0, fuera: [], liquidez: null, valores: new Map() };
+export async function sincronizarIol(core) {
+  if (!D.iolConectado()) return { conectado: false };
+  try {
+    const [c, acts, pos, dol] = await Promise.all([D.iolCartera(), universo(core), leer(core, 'inv_posiciones'), D.dolares().catch(() => null)]);
+    const sims = new Set(acts.map(a => a.simbolo));
+    const viejas = pos.filter(p => p.bolsillo === 'IOL'), stops = new Map(viejas.filter(p => p.stop).map(p => [p.simbolo, p.stop]));
+    const valores = new Map();
+    const filas = c.posiciones.map(p => {
+      const ba = p.simbolo + '.BA';
+      const simbolo = p.pais === 'US' ? p.simbolo : sims.has(ba) || /acci|cedear/.test(p.tipo) ? ba : p.simbolo;
+      if (!sims.has(simbolo)) valores.set(simbolo, { valor: p.valor, valor_moneda: p.valor_moneda, precio: p.precio, moneda: p.moneda, nombre: p.nombre || p.simbolo });
+      return { simbolo, bolsillo: 'IOL', cantidad: p.cantidad, costo: p.costo || 0, stop: stops.get(simbolo) ?? null, nota: `IOL ${p.pais}${p.tipo ? ' · ' + p.tipo : ''}` };
+    });
+    const firma = x => x.map(p => `${p.simbolo}:${p.cantidad}:${Math.round((p.costo || 0) * 100)}`).sort().join('|');
+    if (firma(viejas) !== firma(filas)) await core.run({ op: 'batch', list: [...viejas.map(p => ({ table: 'inv_posiciones', op: 'delete', filters: [['eq', 'id', p.id]] })), ...(filas.length ? [{ table: 'inv_posiciones', op: 'insert', body: filas }] : [])] });
+    const cfg = await config(core), ref = dol?.[cfg.dolar_ref]?.venta || dol?.mep?.venta;
+    const liq = c.saldos.ars || c.saldos.usd ? (c.saldos.usd?.disponible || 0) + (ref ? (c.saldos.ars?.disponible || 0) / ref : 0) : null;
+    if (cfg.iol_liquidez && liq != null && Math.abs(liq - (cfg.liquidez_usd || 0)) >= 1) {
+      const r = (await leer(core, 'inv_config', [['eq', 'id', 'global']]))[0];
+      await core.run({ table: 'inv_config', op: 'upsert', body: { id: 'global', data: { ...(r?.data || {}), liquidez_usd: Math.round(liq) } } });
+    }
+    Object.assign(IOL_ESTADO, { at: Date.now(), error: '', posiciones: filas.length, fuera: [...valores.keys()], liquidez: liq, valores });
+    return { conectado: true, posiciones: filas.length, fuera: IOL_ESTADO.fuera, liquidez_usd: liq, cambio: firma(viejas) !== firma(filas) };
+  } catch (e) {
+    IOL_ESTADO.error = e.message;
+    throw e;
+  }
 }
 
 function agruparPosiciones(pos) {
@@ -218,11 +259,17 @@ function agruparPosiciones(pos) {
   return m;
 }
 
-function valuarCartera(activos, ten, cfg, dol) {
+function valuarCartera(activos, ten, cfg, dol, iolValores = new Map()) {
   const ref = dol?.[cfg.dolar_ref]?.venta || dol?.mep?.venta || null;
   const filas = [];
   for (const [sim, t] of ten) {
     const a = activos.find(x => x.simbolo === sim);
+    const vi = (!a || a.error) && iolValores.get(sim);
+    if (vi) {
+      const usd = vi.valor_moneda === 'USD' ? vi.valor : ref ? vi.valor / ref : null;
+      filas.push({ simbolo: sim, nombre: vi.nombre, tipo: 'otro', moneda: vi.moneda, cantidad: t.cantidad, costo: t.costo, precio: vi.precio, usd, ars: vi.valor_moneda === 'ARS' ? vi.valor : ref && usd != null ? usd * ref : null, ganancia: t.costo && vi.precio ? vi.precio / t.costo - 1 : null, ganancia_usd: null, nota: 'Valor de IOL · sin análisis', stop: t.stop });
+      continue;
+    }
     if (!a || a.error) { filas.push({ simbolo: sim, cantidad: t.cantidad, error: a?.error || 'No está en el universo: agregalo para valuarlo' }); continue; }
     const usd = a.precio_usd != null ? t.cantidad * a.precio_usd : null;
     const ars = a.moneda === 'ARS' ? t.cantidad * a.precio : ref ? t.cantidad * a.precio * ref : null;
@@ -360,12 +407,12 @@ function metricasJournal(js) {
 // ─── Cartera: correlaciones y caída ───
 async function carteraDetalle(core) {
   const res = await escanear(core);
-  const c = res.cartera, sims = c.filas.filter(f => !f.error).map(f => f.simbolo);
+  const c = res.cartera, sims = c.filas.filter(f => !f.error && f.tipo !== 'otro').map(f => f.simbolo);
   const vs = await Promise.all(sims.map(s => D.velas(s).catch(() => null)));
   const corr = sims.map((_, i) => sims.map((__, j) => { if (i === j) return 1; if (!vs[i] || !vs[j]) return null; const [x, y] = K.retornosAlineados(vs[i].barras, vs[j].barras); return K.correlacion(x, y); }));
   const hist = (await leer(core, 'inv_cartera_hist')).sort((x, y) => x.fecha < y.fecha ? -1 : 1);
   let pico = 0, caida = 0; for (const h of hist) { pico = Math.max(pico, h.usd); caida = pico ? h.usd / pico - 1 : 0; }
-  return { ...c, correlaciones: { simbolos: sims, matriz: corr }, historia: hist.slice(-365), caida_actual: caida, caida_max_tolerada: res.cfg.max_caida, defensivo: res.defensivo, cfg: { capital_usd: res.cfg.capital_usd, max_por_activo: res.cfg.max_por_activo } };
+  return { ...c, iol: { conectado: D.iolConectado(), at: IOL_ESTADO.at, error: IOL_ESTADO.error, posiciones: IOL_ESTADO.posiciones, fuera: IOL_ESTADO.fuera, liquidez: IOL_ESTADO.liquidez }, correlaciones: { simbolos: sims, matriz: corr }, historia: hist.slice(-365), caida_actual: caida, caida_max_tolerada: res.cfg.max_caida, defensivo: res.defensivo, cfg: { capital_usd: res.cfg.capital_usd, max_por_activo: res.cfg.max_por_activo } };
 }
 
 // ─── Rebalanceo: ¿vendo X para comprar Y? ───
@@ -478,6 +525,13 @@ export const rutaInversiones = () => async ({ res, body, core, json, fail }) => 
       return json(res, 200, await conIA(core, 'rotación: vender A para comprar B', { vender: compacto(a), comprar: compacto(b), par: par ? { edge_neto: par.edge_neto, costos: par.costos, delta_conviccion: par.delta_conviccion, correlacion_b_cartera: par.correlacion_b_cartera, veredicto_motor: par.veredicto } : 'sin_dato' }));
     }
     return json(res, 200, await conIA(core, b.tenencia ? 'posición que ya tenemos' : 'idea de compra', { activo: compacto(b), macro: r.macro.regimen }));
+  }
+  if (q === 'iol_sincronizar') {
+    if (!D.iolConectado()) throw fail(400, 'IOL no está conectado: faltan IOL_USUARIO e IOL_CLAVE en el servidor');
+    D.iolOlvidar();
+    const r = await sincronizarIol(core);
+    await escanear(core, { forzar: true });
+    return json(res, 200, r);
   }
   if (q === 'config_default') return json(res, 200, CONFIG_DEFAULT);
   throw fail(404, 'No existe');

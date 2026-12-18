@@ -219,7 +219,9 @@ export function combinar(comp, pesos) {
  * Acción con histéresis: entrar cuesta más que quedarse (umbral de salida 10 puntos más bajo)
  * y la señal no cambia antes de `min_dias` salvo que toque el stop.
  */
-export function decidir({ score, tenencia, previa, cfg, bloqueo, stopTocado, sobrepeso, ahora = Date.now() }) {
+export const RUEDAS_MINIMAS = 120;
+export function decidir({ score, tenencia, previa, cfg, bloqueo, stopTocado, sobrepeso, ruedas, ahora = Date.now() }) {
+  if (ruedas < RUEDAS_MINIMAS && !stopTocado) return { accion: tenencia ? 'MANTENER' : 'EVITAR', razones: [`Sólo ${ruedas} ruedas de historia (hacen falta ${RUEDAS_MINIMAS}): todavía no hay señal`] };
   const ent = cfg.umbral_compra, sal = ent - cfg.histeresis;
   const antes = previa?.accion, alcista = antes === 'COMPRAR' || antes === 'ACUMULAR';
   let a;
