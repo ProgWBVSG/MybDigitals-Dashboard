@@ -112,3 +112,25 @@
   .inv-chart { height: 340px; }
   .inv-head { flex-direction: column; }
 }
+
+/* Consultor (chat) */
+.inv-chat { display: flex; flex-direction: column; gap: 10px; }
+.inv-chat-lista { display: flex; flex-direction: column; gap: 10px; min-height: 260px; max-height: calc(100vh - 380px); overflow-y: auto; padding: 4px 2px; }
+.inv-msg { max-width: min(720px, 88%); padding: 11px 14px; border-radius: var(--radius); font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.inv-msg.yo { align-self: flex-end; background: var(--text-primary); color: var(--on-primary); border-bottom-right-radius: 4px; }
+.inv-msg.ia { align-self: flex-start; background: var(--surface-3); border: 1px solid var(--border); border-bottom-left-radius: 4px; }
+.inv-msg.pensando { color: var(--text-muted); animation: inv-pulso 1.4s ease-in-out infinite; }
+@keyframes inv-pulso { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .inv-msg.pensando { animation: none; } }
+.inv-chat-vacio { border: 1px dashed var(--border); border-radius: var(--radius); padding: 18px; color: var(--text-secondary); font-size: 14.5px; line-height: 1.55; display: flex; flex-direction: column; gap: 12px; }
+.inv-chat-sug { display: flex; flex-wrap: wrap; gap: 8px; }
+.inv-chat-error { color: var(--text-primary); border: 1px solid var(--border-light); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13.5px; }
+.inv-chat-entrada { display: flex; flex-direction: column; gap: 8px; }
+.inv-chat-acciones { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; } /* a la izquierda: a la derecha están los botones flotantes */
+.inv-chat-acciones small { color: var(--text-muted); font-size: 12.5px; }
+.inv-chat-entrada textarea { width: 100%; min-width: 0; resize: none; background: var(--bg-input); border: 1px solid var(--border); border-radius: var(--radius-sm); color: var(--text-primary); padding: 10px 12px; font: inherit; font-size: 15px; line-height: 1.4; }
+.inv-chat-entrada textarea:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+@media (max-width: 640px) { .inv-msg { max-width: 94%; } .inv-chat-lista { max-height: calc(100vh - 430px); } }
+
+/* Los widgets de TradingView son claros por dentro: sin esto el navegador les pone un fondo blanco opaco sobre el panel oscuro */
+.inv-tv iframe { color-scheme: light; }

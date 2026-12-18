@@ -1,5 +1,5 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
-import { Plus, RefreshCw, Search, Trash2, Sparkles, Power } from 'lucide-react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { Plus, RefreshCw, Search, Trash2, Sparkles, Power, ArrowUp } from 'lucide-react';
 import { LineChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { deleteOp, insertOp, post, saveAll, updateOp, useTable, type Row } from './base';
 import { toast } from './hooks';
@@ -11,7 +11,7 @@ import './inversiones.css';
 
 const InvActivo = lazy(() => import('./InvActivo'));
 const cant = (n: number) => new Intl.NumberFormat('es-AR', { maximumFractionDigits: 6 }).format(n);
-const VISTAS: [string, string][] = [['', 'Mesa de hoy'], ['radar', 'Radar'], ['cartera', 'Cartera'], ['rebalanceo', 'Rebalanceo'], ['macro', 'Macro'], ['alertas', 'Alertas'], ['journal', 'Journal'], ['salud', 'Fuentes y salud'], ['config', 'Configuración']];
+const VISTAS: [string, string][] = [['', 'Mesa de hoy'], ['radar', 'Radar'], ['cartera', 'Cartera'], ['rebalanceo', 'Rebalanceo'], ['consultor', 'Consultor'], ['macro', 'Macro'], ['alertas', 'Alertas'], ['journal', 'Journal'], ['salud', 'Fuentes y salud'], ['config', 'Configuración']];
 
 export default function Inversiones() {
   const [sub, go] = useSub();
@@ -25,6 +25,7 @@ export default function Inversiones() {
         : vista === 'radar' ? <Radar abrir={abrir} />
         : vista === 'cartera' ? <Cartera abrir={abrir} />
         : vista === 'rebalanceo' ? <Rebalanceo abrir={abrir} />
+        : vista === 'consultor' ? <Consultor />
         : vista === 'macro' ? <Macro />
         : vista === 'alertas' ? <Alertas />
         : vista === 'journal' ? <Journal abrir={abrir} />
@@ -66,7 +67,7 @@ function Mesa({ abrir, go }: { abrir: (s: string) => void; go: (s: string) => vo
   const escanear = async () => { setEsc(true); await m.recargar('escanear'); setEsc(false); toast('Análisis actualizado'); };
   const d = m.data;
   return <>
-    <TvWidget tipo="ticker-tape" alto={46} config={{ symbols: [{ proName: 'FOREXCOM:SPXUSD', title: 'S&P 500' }, { proName: 'FOREXCOM:NSXUSD', title: 'Nasdaq 100' }, { proName: 'BCBA:IMV', title: 'Merval' }, { proName: 'BITSTAMP:BTCUSD', title: 'Bitcoin' }, { proName: 'TVC:DXY', title: 'DXY' }, { proName: 'TVC:US10Y', title: 'Tasa 10 años' }], showSymbolLogo: false, displayMode: 'adaptive' }} />
+    <TvWidget tipo="ticker-tape" alto={46} config={{ symbols: [{ proName: 'FOREXCOM:SPXUSD', title: 'S&P 500' }, { proName: 'FOREXCOM:NSXUSD', title: 'Nasdaq 100' }, { proName: 'AMEX:ARGT', title: 'Argentina (ARGT)' }, { proName: 'BITSTAMP:BTCUSD', title: 'Bitcoin' }, { proName: 'CAPITALCOM:DXY', title: 'DXY' }, { proName: 'TVC:US10Y', title: 'Tasa 10 años' }], showSymbolLogo: false, displayMode: 'adaptive' }} />
     <Estado error={m.error} cargando={m.cargando} nada={!d} />
     {d && <>
       <div className="inv-bar">
@@ -138,7 +139,7 @@ function Cartera({ abrir }: { abrir: (s: string) => void }) {
   const [edit, setEdit] = useState<Partial<Pos> | null>(null);
   const refrescar = async () => { await post('invest', { que: 'escanear' }); m.recargar(); };
   const [sync, setSync] = useState('');
-  const traerIol = async () => { setSync('Trayendo de IOL…'); try { const r: any = await post('invest', { que: 'iol_sincronizar' }); setSync(`${r.posiciones} posiciones de IOL${r.fuera?.length ? ` (${r.fuera.length} fuera del universo: se valúan con el precio de IOL)` : ''}.`); m.recargar(); } catch (e: any) { setSync(e.message); } };
+  const traerIol = async () => { setSync('Trayendo de IOL…'); const { data: r, error } = await post('invest', { que: 'iol_sincronizar' }); if (error || !r) { setSync(error?.message || 'No se pudo traer de IOL'); return; } setSync(`${r.posiciones} posiciones de IOL${r.fuera?.length ? ` (${r.fuera.length} fuera del universo: se valúan con el precio de IOL)` : ''}.`); m.recargar(); };
   const borrar = async (p: Pos) => { if (!confirm(`¿Sacar ${p.simbolo} de la cartera?`)) return; await saveAll([deleteOp('inv_posiciones', p.id)]); refrescar(); };
   const d = m.data;
   return <>
@@ -275,6 +276,42 @@ function Serie({ datos, sufijo = '' }: { datos: { x: number; y: number }[]; sufi
 // ─── Alertas ───
 type Alerta = Row & { simbolo: string; tipo: string; valor: number; activa: boolean; disparada_at: number | null };
 const TIPO_AL: Record<string, string> = { precio_sobre: 'Precio sube a', precio_bajo: 'Precio baja a', conviccion: 'Señal de compra con convicción de' };
+type Msg = { rol: 'user' | 'assistant'; texto: string };
+const PREGUNTAS = ['¿Qué haría hoy con nuestra cartera?', '¿Está bien repartida la plata?', '¿Qué riesgos ves ahora?', '¿Hay algo para comprar con lo que tenemos?', 'Explicame las señales de hoy'];
+function Consultor() {
+  const [msgs, setMsgs] = useState<Msg[]>(() => { try { return JSON.parse(localStorage.getItem('inv_chat') || '[]'); } catch { return []; } });
+  const [txt, setTxt] = useState(''), [pensando, setPensando] = useState(false), [error, setError] = useState(''), [info, setInfo] = useState('');
+  const fin = useRef<HTMLDivElement>(null);
+  useEffect(() => { localStorage.setItem('inv_chat', JSON.stringify(msgs.slice(-30))); fin.current?.scrollIntoView({ block: 'end', behavior: 'smooth' }); }, [msgs, pensando]);
+  const enviar = async (t = txt) => {
+    t = t.trim(); if (!t || pensando) return;
+    const nuevos: Msg[] = [...msgs, { rol: 'user', texto: t }];
+    setMsgs(nuevos); setTxt(''); setPensando(true); setError('');
+    const { data, error: e } = await post<{ respuesta: string; datos_al: string; restantes: number }>('invest', { que: 'chat', mensajes: nuevos.slice(-12) });
+    setPensando(false);
+    if (e || !data) { setError(e?.message || 'No hubo respuesta'); return; }
+    setMsgs([...nuevos, { rol: 'assistant', texto: data.respuesta }]);
+    setInfo(`Con datos de las ${hora(Date.parse(data.datos_al))} · quedan ${data.restantes} mensajes hoy`);
+  };
+  return <div className="inv-chat">
+    <div className="inv-bar"><span>Habla con Claude usando la cartera y los números reales del panel. Analiza y recomienda: no manda órdenes ni reemplaza a un asesor matriculado.</span>
+      {msgs.length > 0 && <button className="btn btn-ghost btn-sm" onClick={() => { if (confirm('¿Empezar una conversación nueva?')) { setMsgs([]); setError(''); setInfo(''); } }}>Conversación nueva</button>}</div>
+    <div className="inv-chat-lista" aria-live="polite">
+      {msgs.length === 0 && <div className="inv-chat-vacio"><Sparkles size={18} /><p>Preguntale lo que le preguntarías a un analista de inversiones: qué hacer con la cartera, si conviene comprar o vender algo, qué riesgos hay o por qué el panel marca cada señal.</p>
+        <div className="inv-chat-sug">{PREGUNTAS.map(p => <button key={p} className="btn btn-ghost btn-sm" onClick={() => enviar(p)}>{p}</button>)}</div></div>}
+      {msgs.map((m, i) => <div key={i} className={'inv-msg ' + (m.rol === 'user' ? 'yo' : 'ia')}>{m.texto}</div>)}
+      {pensando && <div className="inv-msg ia pensando">Revisando la cartera y el mercado…</div>}
+      {error && <p className="inv-chat-error" role="alert">{error}</p>}
+      <div ref={fin} />
+    </div>
+    <form className="inv-chat-entrada" onSubmit={e => { e.preventDefault(); enviar(); }}>
+      <textarea value={txt} rows={2} maxLength={2000} placeholder="Escribí tu pregunta…" aria-label="Pregunta para el consultor" onChange={e => setTxt(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(); } }} />
+      <div className="inv-chat-acciones"><button className="btn btn-primary btn-sm" type="submit" disabled={pensando || !txt.trim()}><ArrowUp size={16} /> Enviar</button><small>Enter envía · Shift + Enter, línea nueva</small></div>
+    </form>
+    {info && <p className="inv-mini">{info}</p>}
+  </div>;
+}
+
 function Alertas() {
   const al = useTable<Alerta>('inv_alertas'), av = useTable<Row & { simbolo: string; texto: string; porque: string; hacer: string; at: number }>('inv_avisos'), acts = useTable<ActRow>('inv_activos');
   const [n, setN] = useState({ simbolo: '', tipo: 'precio_sobre', valor: 0 });
@@ -339,7 +376,7 @@ const CAMPOS: [string, string, 'usd' | 'pct' | 'n', string?][] = [
   ['umbral_compra', 'Puntaje para comprar', 'n'], ['histeresis', 'Histéresis (puntos para salir)', 'n'], ['umbral_reducir', 'Puntaje para reducir', 'n'], ['umbral_vender', 'Puntaje para vender', 'n'], ['min_dias_cambio', 'Días mínimos entre cambios de señal', 'n'], ['conviccion_min', 'Convicción mínima para rebalancear', 'n'],
   ['comision', 'Comisión por lado', 'pct'], ['derechos', 'Derechos de mercado', 'pct'], ['spread', 'Spread estimado', 'pct'], ['slippage', 'Deslizamiento', 'pct'], ['costo_cambio', 'Costo de pasar de pesos a dólares', 'pct'],
   ['impuesto_ganancia', 'Impuesto sobre la ganancia realizada', 'pct', 'Validarlo con el contador: cambia seguido'], ['penalizacion_rotacion', 'Penalización por rotar', 'pct'], ['umbral_edge', 'Ventaja neta mínima para rotar', 'pct'], ['max_rotaciones_semana', 'Rotaciones máximas por semana', 'n'],
-  ['ia_max_dia', 'Consultas a Claude por día', 'n'], ['silencio_desde', 'Silencio de avisos desde (hora)', 'n'], ['silencio_hasta', 'Silencio hasta (hora)', 'n'], ['escaneo_min', 'Analizar cada (minutos, en la compu)', 'n'],
+  ['ia_max_dia', 'Críticas a Claude por día', 'n'], ['chat_max_dia', 'Mensajes al consultor por día', 'n'], ['silencio_desde', 'Silencio de avisos desde (hora)', 'n'], ['silencio_hasta', 'Silencio hasta (hora)', 'n'], ['escaneo_min', 'Analizar cada (minutos, en la compu)', 'n'],
 ];
 function Config() {
   const t = useTable<Row & { data: Cfg }>('inv_config'), acts = useTable<ActRow>('inv_activos');

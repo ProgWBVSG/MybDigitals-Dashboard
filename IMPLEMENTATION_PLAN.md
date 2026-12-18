@@ -138,6 +138,12 @@ Diez vistas con chips arriba. Cada tarjeta de decisión trae acción, convicció
 - `npm run test:inversiones`: indicadores contra casos de referencia (RSI de Wilder ≈ 70,46), tendencias sintéticas, histéresis, bloqueos, tamaño, escenarios, costos e impuestos, rebalanceo y horarios con horario de verano. `-- --red`: escaneo completo con datos reales, CEDEARs verificados, detalle, cartera, rebalanceo, journal y salud.
 - **Gate a plata real** (se muestra en el Journal): 12 semanas de papel con el sistema congelado, caída dentro del límite, resultado ≥ benchmark ajustado por riesgo o menos caída demostrable, Brier aceptable (0,25 = tirar una moneda) y cero incidentes de datos sin detectar. Después, capital chico y revisión semanal los primeros 3 meses.
 
+### Consultor (chat con Claude)
+
+- Vista *Consultor*: conversación con Claude que recibe el estado real del panel (cartera, señales con su tesis y plan, radar completo, macro, rebalanceo, perfil de riesgo) y las reglas de `REGLAS_CHAT` en `ruta.mjs`: sólo cifras del bloque de datos, sin cálculos propios, sin promesas, recomendación primero, riesgos y qué cambiaría la opinión, "no hacer nada" como opción, aviso de que no es asesor matriculado.
+- Tope de 40 mensajes por día (`chat_max_dia`, aparte de las críticas), cada respuesta queda en `inv_llm` (modelo, tokens, pregunta y respuesta). La conversación se guarda sólo en el navegador de quien la usa.
+- No manda órdenes ni toca la cartera. Con ANTHROPIC_API_KEY (en Vercel ya está; en la compu va en `secretos.env`).
+
 ### IOL (solo lectura)
 
 - `server/inversiones/datos.mjs`: login con usuario y clave (token de 15 min, se renueva solo), sólo `GET` a `/broker/market-data/` y `/broker/accounts/`. Órdenes, cauciones, fondos y transferencias se rechazan en el código antes de salir. Si IOL rechaza la clave, se frena 30 min para no bloquear la cuenta.
